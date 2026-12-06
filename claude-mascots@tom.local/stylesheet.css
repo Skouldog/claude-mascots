@@ -1,0 +1,21 @@
+/* Claude Mascots */
+
+.claude-mascot {
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 6px;
+    background-color: transparent;
+    box-shadow: none;
+}
+
+/* The drawing surface of a plain mascot. extension.js makes it bigger for a
+   mascot with props, and also paints the soft box under the mouse. */
+.claude-mascot-canvas {
+    width: 24px;
+    height: 24px;
+}
+
+.claude-mascot-tip {
+    font-size: 10pt;
+}

@@ -1,0 +1,133 @@
+#!/bin/bash
+# A hidden test desktop for trying changes to Claude Mascots without logging
+# out. It is a second GNOME Shell with no screen, its own home folder and its
+# own settings, so nothing here can touch the real desktop.
+#
+#   test-desktop.sh start            start (or restart) it with the current code
+#   test-desktop.sh stop             stop it and everything it started
+#   test-desktop.sh note ID STATUS [EVENT] [FOLDER] [COLOUR]
+#                                    fake a Claude session (STATUS: idle, working,
+#                                    done, waiting, or "gone" to end it)
+#   test-desktop.sh shot NAME [X Y W H]
+#                                    photo of the screen -> prints the file name
+#   test-desktop.sh eval 'JS'        run JavaScript inside the test shell
+#   test-desktop.sh app COMMAND...   open a program inside the test desktop
+#   test-desktop.sh record DIR COUNT MS X Y W H
+#                                    COUNT photos of a part of the screen, one
+#                                    every MS milliseconds, into DIR (for a GIF)
+#   test-desktop.sh log              errors of the extension, if any
+#
+# The screen is 2880 x 600 at 200 % unless you say otherwise:
+#   MASCOTS_TEST_SIZE=1920x400 MASCOTS_TEST_SCALE=1 test-desktop.sh start
+
+here=$(dirname "$(readlink -f "$0")")
+uuid=claude-mascots@tom.local
+size=${MASCOTS_TEST_SIZE:-2880x600}
+scale=${MASCOTS_TEST_SCALE:-2}
+# Ubuntu's own look (dock, colours), if this computer has it.
+mode=''
+[ -e /usr/share/gnome-shell/modes/ubuntu.json ] && mode='--mode=ubuntu'
+root="${XDG_CACHE_HOME:-$HOME/.cache}/claude-mascots-test"
+ext="$root/home/.local/share/gnome-shell/extensions"
+mark="XDG_RUNTIME_DIR=$root/run"
+
+run_in() {
+    env -i HOME="$root/home" PATH=/usr/local/bin:/usr/bin:/bin LANG=en_US.UTF-8 \
+        XDG_RUNTIME_DIR="$root/run" XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=ubuntu:GNOME \
+        XDG_DATA_DIRS="/usr/share/ubuntu:/usr/share/gnome:/usr/local/share/:/usr/share/" \
+        DBUS_SESSION_BUS_ADDRESS="$(cat "$root/bus-address" 2>/dev/null)" \
+        WAYLAND_DISPLAY=wayland-mt GDK_BACKEND=wayland "$@"
+}
+
+js() {
+    DBUS_SESSION_BUS_ADDRESS=$(cat "$root/bus-address") gdbus call --session \
+        --dest org.gnome.Shell --object-path /org/gnome/Shell \
+        --method org.gnome.Shell.Eval "$1"
+}
+
+stop() {
+    for p in $(pgrep -u "$(id -u)"); do
+        grep -qz -- "$mark" "/proc/$p/environ" 2>/dev/null && kill "$p" 2>/dev/null
+    done
+    sleep 1
+}
+
+case "$1" in
+start)
+    stop
+    mkdir -p "$ext" "$root/run" "$root/shots" "$root/home/Desktop" "$root/home/.cache/claude-mascots"
+    chmod 700 "$root/run"
+    ln -sfn "$(dirname "$here")/$uuid" "$ext/$uuid"
+    ln -sfn "$here/testhelper@test" "$ext/testhelper@test"
+    rm -f "$root/bus-address"
+    setsid nohup env -i HOME="$root/home" PATH=/usr/local/bin:/usr/bin:/bin LANG=en_US.UTF-8 \
+        XDG_RUNTIME_DIR="$root/run" XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=ubuntu:GNOME \
+        XDG_DATA_DIRS="/usr/share/ubuntu:/usr/share/gnome:/usr/local/share/:/usr/share/" \
+        ROOT="$root" UUID="$uuid" SIZE="$size" MODE="$mode" dbus-run-session -- bash -c '
+            echo "$DBUS_SESSION_BUS_ADDRESS" > "$ROOT/bus-address"
+            gsettings set org.gnome.shell enabled-extensions "[\"testhelper@test\", \"$UUID\"]"
+            gsettings set org.gnome.shell disable-user-extensions false
+            gsettings set org.gnome.desktop.interface enable-animations true
+            gsettings set org.gnome.mutter experimental-features "[\"scale-monitor-framebuffer\"]"
+            exec gnome-shell --headless $MODE --wayland-display=wayland-mt \
+                --virtual-monitor "$SIZE" --force-animations
+        ' > "$root/shell.log" 2>&1 &
+    for _ in $(seq 1 40); do
+        if [ -s "$root/bus-address" ] && js 'typeof T' 2>/dev/null | grep -q object; then
+            if [ "$scale" != 1 ]; then
+                run_in gdctl set --logical-monitor --primary --scale "$scale" --monitor Meta-0 >/dev/null 2>&1 ||
+                    echo "could not set the scale to $scale (needs gdctl, GNOME 48 or newer)"
+                sleep 1
+            fi
+            echo "test desktop ready"
+            exit 0
+        fi
+        sleep 0.5
+    done
+    echo "test desktop did not start; see $root/shell.log"
+    exit 1
+    ;;
+stop)
+    stop
+    echo "test desktop stopped"
+    ;;
+note)
+    d="$root/home/.cache/claude-mascots"
+    if [ "$3" = gone ]; then
+        rm -f "$d/$2.json"
+    else
+        jq -cn --arg id "$2" --arg status "$3" --arg event "${4:-Test}" \
+            --arg cwd "${5:-$HOME/Example}" --arg color "${6:-}" --argjson ts "$(date +%s%3N)" \
+            '{session_id: $id, status: $status, event: $event, cwd: $cwd, color: $color, pid: 0, ts: $ts}' \
+            > "$d/.$2.tmp" && mv -f "$d/.$2.tmp" "$d/$2.json"
+    fi
+    ;;
+shot)
+    file="$root/shots/$2.png"
+    if [ -n "$3" ]; then
+        js "T.shot('$file', $3, $4, $5, $6)" >/dev/null
+    else
+        js "T.shot('$file')" >/dev/null
+    fi
+    sleep 0.5
+    echo "$file"
+    ;;
+record)
+    mkdir -p "$2"
+    js "T.record('$2', $3, $4, $5, $6, $7, $8)" >/dev/null
+    echo "$2"
+    ;;
+eval)
+    js "$2"
+    ;;
+app)
+    shift
+    run_in "$@"
+    ;;
+log)
+    grep -iE "$uuid|JS ERROR|CRITICAL" "$root/shell.log" | grep -v DING | tail -20
+    ;;
+*)
+    sed -n '2,23p' "$0"
+    ;;
+esac
