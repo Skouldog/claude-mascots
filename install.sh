@@ -152,7 +152,7 @@ else
         chmod 600 "$tmp"
     fi
     mv -f "$tmp" "$settings"
-    ok "Claude Code hooks added to $settings"
+    ok "Claude Code hooks set up in $settings"
 fi
 
 # ---- 3. switch the extension on -------------------------------------------

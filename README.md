@@ -98,8 +98,8 @@ All pixel art is in `claude-mascots@tom.local/sprites.js`, drawn with letters. A
 
 | System | GNOME | Result |
 | --- | --- | --- |
-| Ubuntu 26.04 | 50 | works (daily use, 200 % and 100 % screens) |
-| Ubuntu 24.04 | 46 | TESTED_46 |
+| Ubuntu 26.04 | 50 | works (the laptop it was made on; 200 % and 100 % screens) |
+| Ubuntu 24.04 | 46 | works (tested in a test system, 100 % screen) |
 
 GNOME 47, 48, 49 and 51 are not tested. The code only uses parts of GNOME Shell that did not change between these versions, so they are expected to work. If it does not work for you, please [open an issue](https://github.com/Skouldog/claude-mascots/issues) and say which Ubuntu and GNOME version you have (`gnome-shell --version`).
 
