@@ -1,6 +1,6 @@
 # Claude Mascots
 
-One little mascot per [Claude Code](https://claude.com/claude-code) session in the GNOME top bar. You see at a glance which Claude is still working and which one is waiting for you.
+One little mascot in the GNOME top bar for every window with [Claude Code](https://claude.com/claude-code) in it. You see at a glance which Claude is still working and which one is waiting for you.
 
 ![Mascots walking between the left side of the top bar and the corner](docs/demo.gif)
 
@@ -15,8 +15,9 @@ One little mascot per [Claude Code](https://claude.com/claude-code) session in t
 | finished | walks to the right corner, hops once and waits there |
 | asking a question or for a permission | walks to the right corner and keeps hopping |
 
-- **Click** a mascot to bring up the window of that Claude session.
+- **Click** a mascot to bring up its window.
 - **Hover** over it to see the folder and the status.
+- **One mascot per window.** Several Claudes in one window share a mascot: tabs, and the chats that Claude Code runs in the background (its agent view, the screen you get with `←` on an empty prompt or with `claude agents`). The mascot then shows the most urgent of them: one that needs you, else one that works, else one that is finished. Hover to see how many there are.
 - The mascot of the Claude window you are in has a soft box behind it.
 - Every mascot wears one prop, so you can tell them apart: wizard hat, archer hat, crown, dark helmet, staff, sword, bow or potion.
 - If you give a chat a colour with `/color`, the prop takes that colour. The mascot picks it up with your next message.
@@ -67,8 +68,8 @@ This removes the hooks from Claude Code's settings (again with a backup), the ex
 
 ## Good to know
 
-- **Tabs:** with several Claude tabs in one terminal window, a click brings up the window, not the exact tab. Separate windows work best.
 - **Which window is which:** a mascot learns its window when you start Claude there or send a message. Before that, a click may tell you it does not know the window yet.
+- **Background chats** join the mascot of the window where you last used them. If that window is closed and the chats are still busy, they get one mascot of their own until you open them again.
 - **Permission questions** show up a few seconds late. That is when Claude Code reports them.
 - **After you allow a long command,** the mascot stays in the corner until that command has finished.
 - **The chat colour** is read from the file where Claude Code keeps the conversation. That is not an official feature, so an update of Claude Code can break it. The props then keep their own colours.
@@ -102,7 +103,7 @@ All pixel art is in `claude-mascots@tom.local/sprites.js`, drawn with letters. A
 | Ubuntu 26.04 | 50 | works (the laptop it was made on; 200 % and 100 % screens) |
 | Ubuntu 24.04 | 46 | works (tested in a test system, 100 % screen) |
 
-GNOME 47, 48 and 49 are not tested. The code only uses parts of GNOME Shell that did not change between these versions, so they are expected to work. Ubuntu 22.04 (GNOME 42) is too old.
+Version 0.4 (one mascot per window) was tested on GNOME 50 only. GNOME 47, 48 and 49 are not tested. The code only uses parts of GNOME Shell that did not change between these versions, so they are expected to work. Ubuntu 22.04 (GNOME 42) is too old.
 
 If it does not work for you, please [open an issue](https://github.com/Skouldog/claude-mascots/issues) and say which Ubuntu and GNOME version you have (`gnome-shell --version`).
 

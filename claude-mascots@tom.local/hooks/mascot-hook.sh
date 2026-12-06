@@ -15,7 +15,7 @@
 #   waiting  Claude needs an answer or a permission -> mascot hops in the corner
 #
 # The note also carries the colour of the chat (the one set with /color), so
-# the mascot can wear it.
+# the mascot can wear it, and whether the session is a background chat.
 #
 # This script must never print anything and never fail: what it prints at
 # session start would be read by Claude, and an error could block a prompt.
@@ -75,7 +75,14 @@ case "$event" in
         ;;
     Notification)
         case "$ntype" in
-            permission_prompt | elicitation_dialog | elicitation_url_dialog | agent_needs_input)
+            permission_prompt | elicitation_dialog | elicitation_url_dialog)
+                status=waiting
+                ;;
+            agent_needs_input)
+                # A background chat needs you. Only the chat itself counts:
+                # the Claude that shows the agent view hears this too, and
+                # would then never hear that the question was answered.
+                [ "${CLAUDE_CODE_SESSION_KIND:-}" = bg ] || exit 0
                 status=waiting
                 ;;
             idle_prompt)
@@ -109,17 +116,41 @@ if [ "$status" = "$current" ]; then
     esac
 fi
 
-# Find the Claude program this script was started by, so the extension can
-# notice when it is gone.
+# Is process $1 a Claude Code program? Its name is "claude", or a version
+# number like "2.1.337" when Claude Code started it by its full path.
+is_claude() {
+    comm=''
+    IFS= read -r comm < "/proc/$1/comm" 2>/dev/null || return 1
+    case "$comm" in
+        claude) return 0 ;;
+        [0-9]*.[0-9]*)
+            case "$(readlink "/proc/$1/exe" 2>/dev/null)" in
+                */claude/*) return 0 ;;
+            esac
+            ;;
+    esac
+    return 1
+}
+
+# Find the Claude program that runs this session (the nearest one above this
+# script), so the extension can notice when it is gone.
+#
+# If there is a second Claude program above that one, this session was not
+# started by hand in a terminal: it is a chat that Claude Code runs in the
+# background (its "agent view"), under its background service. The extension
+# treats those differently, see "kind" in the note.
 pid=0
+kind=''
 p=$PPID
 tries=0
-while [ "${p:-0}" -gt 1 ] && [ "$tries" -lt 8 ]; do
-    comm=''
-    IFS= read -r comm < "/proc/$p/comm" 2>/dev/null || break
-    if [ "$comm" = claude ]; then
-        pid=$p
-        break
+while [ "${p:-0}" -gt 1 ] && [ "$tries" -lt 12 ]; do
+    if is_claude "$p"; then
+        if [ "$pid" -eq 0 ]; then
+            pid=$p
+        else
+            kind=bg
+            break
+        fi
     fi
     next=''
     while read -r key value; do
@@ -127,10 +158,12 @@ while [ "${p:-0}" -gt 1 ] && [ "$tries" -lt 8 ]; do
             next=$value
             break
         fi
-    done < "/proc/$p/status"
+    done < "/proc/$p/status" 2>/dev/null
     p=$next
     tries=$((tries + 1))
 done
+# Claude Code says so itself, too.
+[ "${CLAUDE_CODE_SESSION_KIND:-}" = bg ] && kind=bg
 
 # The colour of the chat, if one was set with /color. Claude Code writes it
 # into the file where it keeps the conversation; the last entry counts.
@@ -145,7 +178,8 @@ fi
 
 tmp="$dir/.$sid.$$.tmp"
 jq -cn --arg id "$sid" --arg status "$status" --arg event "$event" \
-    --arg cwd "$cwd" --arg color "$color" --argjson pid "$pid" --argjson ts "$(date +%s%3N)" \
-    '{session_id: $id, status: $status, event: $event, cwd: $cwd, color: $color, pid: $pid, ts: $ts}' \
+    --arg cwd "$cwd" --arg color "$color" --arg kind "$kind" \
+    --argjson pid "$pid" --argjson ts "$(date +%s%3N)" \
+    '{session_id: $id, status: $status, event: $event, cwd: $cwd, color: $color, kind: $kind, pid: $pid, ts: $ts}' \
     > "$tmp" 2>/dev/null && mv -f "$tmp" "$file"
 exit 0

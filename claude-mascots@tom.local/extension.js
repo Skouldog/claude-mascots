@@ -2,13 +2,17 @@
 
 /* Claude Mascots
  *
- * One little mascot per Claude Code session in the top bar.
+ * One little mascot in the top bar for every window with Claude Code in it.
  *
  *   - While Claude works (or the session is fresh) the mascot stands at
  *     the left side of the bar. While Claude works it types.
  *   - When Claude is finished or needs you, it walks to the right corner,
  *     next to the tray icons, and waits there.
- *   - A click on a mascot opens the window of that session.
+ *   - A click on a mascot opens its window.
+ *   - Several Claudes in one window share one mascot: tabs, and the chats
+ *     that Claude Code runs in the background (its "agent view"). The mascot
+ *     then shows the most urgent of them: one that needs you, else one that
+ *     works, else one that is finished.
  *   - The mascot of the Claude window that is in front has a soft box
  *     behind it.
  *   - Every mascot wears one prop (a hat, or something to hold), so they
@@ -71,6 +75,18 @@ const STATUS_TEXT = {
     waiting: 'needs you',
 };
 
+// The same, for counting several chats ("2 working, 1 finished").
+const COUNT_TEXT = {
+    idle: 'ready',
+    working: 'working',
+    done: 'finished',
+    waiting: 'waiting for you',
+};
+
+// If one mascot stands for several chats, it shows the most urgent status.
+// From the least to the most urgent:
+const URGENCY = ['idle', 'done', 'working', 'waiting'];
+
 // How high the mascot is off the ground, step by step.
 const HOP_ONCE = [2, 4, 5, 4, 2, 0];
 const HOP_FOR_ATTENTION = [
@@ -87,11 +103,15 @@ const TERMINALS = /ptyxis|terminal|console|kitty|alacritty|wezterm|ghostty|tilix
 // still know their windows afterwards. Only plain numbers are stored here.
 const windowIds = new Map();
 
-// Which look belongs to which session (session id -> {prop, accent}). Kept
+// The window where a background chat was last used, and the window where any
+// Claude was last used (window ids, 0: not known). Kept outside as well.
+const lastWindow = {background: 0, any: 0};
+
+// Which look belongs to which mascot (mascot key -> {prop, accent}). Kept
 // outside for the same reason, so a mascot keeps its prop after the lock screen.
 const designs = new Map();
 
-// Turns a session id into a number, always the same one for the same id.
+// Turns a text into a number, always the same one for the same text.
 function numberFrom(text) {
     let n = 5381;
     for (let i = 0; i < text.length; i++)
@@ -127,7 +147,7 @@ function paintBox(cr, width, height, px, strength) {
 
 const Mascot = GObject.registerClass(
 class Mascot extends St.Button {
-    _init(sessionId, design, scale) {
+    _init(key, design, scale) {
         super._init({
             style_class: 'claude-mascot',
             can_focus: false,
@@ -135,7 +155,9 @@ class Mascot extends St.Button {
             opacity: 0,
         });
 
-        this.sessionId = sessionId;
+        this.key = key;         // what it stands for, see _keyFor()
+        this.sessions = [];     // the Claude sessions it stands for
+        this.windowId = 0;      // its window, if known
         this.design = design;   // {prop, accent}: what it wears
         this.active = false;    // true while its Claude window is in front
         this.status = 'idle';
@@ -146,8 +168,6 @@ class Mascot extends St.Button {
         this.speed = WALK_SPEED;
         this.direction = 1;
         this.cwd = '';
-        this.pid = 0;
-        this.lastStamp = 0;
 
         this._animStart = 0;
         this._blinkAt = 20 + Math.floor(Math.random() * 30);
@@ -266,7 +286,8 @@ class Mascot extends St.Button {
 
 export default class ClaudeMascotsExtension extends Extension {
     enable() {
-        this._mascots = new Map();  // session id -> Mascot
+        this._sessions = new Map(); // session id -> what its note says
+        this._mascots = new Map();  // mascot key -> Mascot
         this._home = [];            // mascots waiting at the left, leftmost first
         this._corner = [];          // mascots in the corner, nearest the tray first
         this._signals = [];
@@ -315,6 +336,10 @@ export default class ClaudeMascotsExtension extends Extension {
         this._connect(global.display, 'notify::focus-window',
             () => this._markActive());
 
+        // A window was closed: its Claudes may live on in the background.
+        this._connect(global.window_manager, 'destroy',
+            (_wm, actor) => this._forgetWindow(actor.meta_window?.get_id()));
+
         // Drives the walking, in step with the screen's refresh.
         this._walkLoop = new Clutter.Timeline({
             actor: this._layer,
@@ -361,6 +386,7 @@ export default class ClaudeMascotsExtension extends Extension {
         for (const mascot of this._mascots.values())
             mascot.destroy();
         this._mascots = null;
+        this._sessions = null;
         this._home = null;
         this._corner = null;
 
@@ -403,7 +429,6 @@ export default class ClaudeMascotsExtension extends Extension {
 
     // Read every status note and make the mascots match.
     _scan() {
-        const seen = new Set();
         const startedAt = bootTime();
         let files;
         try {
@@ -422,20 +447,43 @@ export default class ClaudeMascotsExtension extends Extension {
         } catch {
         }
 
+        let notes = [];
         for (const name of names) {
             if (name.startsWith('.') || !name.endsWith('.json'))
                 continue;
             const note = this._readNote(this._dir.get_child(name), startedAt);
-            if (!note)
-                continue;
+            if (note)
+                notes.push(note);
+        }
+
+        // One Claude program runs one session at a time. If two notes name
+        // the same program, the older note is of a session that the program
+        // has left behind: skip it.
+        const newest = new Map();
+        for (const note of notes) {
+            const pid = Number(note.pid) || 0;
+            const other = newest.get(pid);
+            if (pid > 0 && (!other || (Number(note.ts) || 0) > (Number(other.ts) || 0)))
+                newest.set(pid, note);
+        }
+        notes = notes.filter(note => {
+            const pid = Number(note.pid) || 0;
+            return pid <= 0 || newest.get(pid) === note;
+        });
+
+        const seen = new Set();
+        for (const note of notes) {
             seen.add(note.session_id);
             this._updateSession(note);
         }
-
-        for (const id of [...this._mascots.keys()]) {
-            if (!seen.has(id))
-                this._removeSession(id);
+        for (const id of [...this._sessions.keys()]) {
+            if (!seen.has(id)) {
+                this._sessions.delete(id);
+                windowIds.delete(id);
+            }
         }
+
+        this._regroup();
         this._markActive();
     }
 
@@ -469,11 +517,115 @@ export default class ClaudeMascotsExtension extends Extension {
 
     _updateSession(note) {
         const id = note.session_id;
-        let mascot = this._mascots.get(id);
+        let session = this._sessions.get(id);
+        if (!session) {
+            session = {id, key: null, lastStamp: 0};
+            this._sessions.set(id, session);
+        }
+
+        session.status = note.status;
+        session.cwd = typeof note.cwd === 'string' ? note.cwd : '';
+        session.color = note.color;
+        // A chat that Claude Code runs in the background (its "agent view"),
+        // not a Claude that was started by hand in a terminal.
+        session.background = note.kind === 'bg';
+
+        // You have just typed into this Claude, so the window in front right
+        // now is its window. Remember it. The same goes for a Claude you
+        // have just started by hand. Background chats start on their own
+        // (Claude Code even keeps spare ones ready), so their start says
+        // nothing about the window in front.
+        const stamp = Number(note.ts) || 0;
+        const justHappened = stamp !== session.lastStamp &&
+            Math.abs(Date.now() - stamp) < 3000;
+        if (justHappened && (note.event === 'UserPromptSubmit' ||
+            (note.event === 'SessionStart' && !session.background)))
+            this._rememberWindow(session);
+        session.lastStamp = stamp;
+        session.stamp = stamp;
+    }
+
+    // ---- one mascot per window ------------------------------------------
+
+    // What a session's mascot stands for:
+    //   'w:<window id>'   a window: all sessions in it share the mascot
+    //   'background'      background chats whose window is not known
+    //   's:<session id>'  a Claude whose window is not known (yet)
+    _keyFor(session, windows) {
+        let id = windowIds.get(session.id) ?? 0;
+        if (id && !windows.has(id)) {
+            windowIds.delete(session.id);
+            id = 0;
+        }
+
+        if (!id && session.background) {
+            // Nobody has typed into this chat from a window yet. It belongs
+            // where the background chats were last used. If that is not
+            // known either and the chat is busy, take the window where
+            // Claude was last used: that is where it was sent off.
+            if (!windows.has(lastWindow.background))
+                lastWindow.background = 0;
+            if (!lastWindow.background && session.status !== 'idle' &&
+                windows.has(lastWindow.any))
+                lastWindow.background = lastWindow.any;
+            id = lastWindow.background;
+        }
+
+        if (id)
+            return `w:${id}`;
+        return session.background ? 'background' : `s:${session.id}`;
+    }
+
+    // Sort the sessions into mascots and make the mascots match.
+    _regroup() {
+        if (!this._mascots)
+            return;
+
+        const windows = new Set(this._windows().map(w => w.get_id()));
+        const groups = new Map();   // mascot key -> its sessions
+        for (const session of this._sessions.values()) {
+            const key = this._keyFor(session, windows);
+            if (!groups.has(key))
+                groups.set(key, []);
+            groups.get(key).push(session);
+        }
+
+        // Background chats that were never asked anything get no mascot of
+        // their own. (Claude Code keeps a few spare ones ready.)
+        for (const [key, sessions] of groups) {
+            if (sessions.every(s => s.background && s.status === 'idle')) {
+                sessions.forEach(s => (s.key = null));
+                groups.delete(key);
+            }
+        }
+
+        // A mascot whose sessions have all moved on moves with them, so it
+        // keeps its prop (for example when its window becomes known).
+        for (const [key, sessions] of groups) {
+            if (this._mascots.has(key))
+                continue;
+            const old = sessions.map(s => s.key)
+                .find(k => k && this._mascots.has(k) && !groups.has(k));
+            if (old)
+                this._renameMascot(old, key);
+        }
+
+        for (const key of [...this._mascots.keys()]) {
+            if (!groups.has(key))
+                this._removeMascot(key);
+        }
+        for (const [key, sessions] of groups) {
+            sessions.forEach(s => (s.key = key));
+            this._updateMascot(key, sessions);
+        }
+    }
+
+    _updateMascot(key, sessions) {
+        let mascot = this._mascots.get(key);
         const isNew = !mascot;
 
         if (isNew) {
-            mascot = new Mascot(id, this._chooseDesign(id), this._scale);
+            mascot = new Mascot(key, this._chooseDesign(key), this._scale);
             mascot.connect('clicked', () => this._openWindow(mascot));
             mascot.connect('notify::hover', () => {
                 if (mascot.hover)
@@ -482,25 +634,24 @@ export default class ClaudeMascotsExtension extends Extension {
                     this._hideTip();
             });
             this._layer.add_child(mascot);
-            this._mascots.set(id, mascot);
+            this._mascots.set(key, mascot);
             this._startTicking();
         }
 
-        mascot.cwd = typeof note.cwd === 'string' ? note.cwd : '';
-        mascot.pid = Number(note.pid) || 0;
-        mascot.setAccent(CHAT_COLORS[note.color] ?? null);
+        // The session that speaks for all of them: the most urgent one, and
+        // of several equally urgent ones the latest.
+        const lead = sessions.reduce((a, b) => {
+            const more = URGENCY.indexOf(b.status) - URGENCY.indexOf(a.status);
+            return more > 0 || (more === 0 && b.stamp > a.stamp) ? b : a;
+        });
 
-        // You have just started Claude or typed into it, so the window in
-        // front right now is the window of this session. Remember it.
-        const stamp = Number(note.ts) || 0;
-        const justHappened = stamp !== mascot.lastStamp &&
-            Math.abs(Date.now() - stamp) < 3000;
-        if (justHappened && ['SessionStart', 'UserPromptSubmit'].includes(note.event))
-            this._rememberWindow(id);
-        mascot.lastStamp = stamp;
+        mascot.sessions = sessions;
+        mascot.windowId = key.startsWith('w:') ? Number(key.slice(2)) : 0;
+        mascot.cwd = lead.cwd;
+        mascot.setAccent(CHAT_COLORS[lead.color] ?? null);
 
-        if (isNew || mascot.status !== note.status) {
-            mascot.status = note.status;
+        if (isNew || mascot.status !== lead.status) {
+            mascot.status = lead.status;
             mascot.restartAnimation(this._tick);
             this._assignPlace(mascot);
             if (this._tipMascot === mascot)
@@ -508,13 +659,24 @@ export default class ClaudeMascotsExtension extends Extension {
         }
     }
 
-    _removeSession(id) {
-        const mascot = this._mascots.get(id);
+    _renameMascot(oldKey, key) {
+        const mascot = this._mascots.get(oldKey);
+        this._mascots.delete(oldKey);
+        this._mascots.set(key, mascot);
+        mascot.key = key;
+
+        const design = designs.get(oldKey);
+        designs.delete(oldKey);
+        if (design)
+            designs.set(key, design);
+    }
+
+    _removeMascot(key) {
+        const mascot = this._mascots.get(key);
         if (!mascot)
             return;
-        this._mascots.delete(id);
-        windowIds.delete(id);
-        designs.delete(id);
+        this._mascots.delete(key);
+        designs.delete(key);
         this._home = this._home.filter(m => m !== mascot);
         this._corner = this._corner.filter(m => m !== mascot);
         if (this._tipMascot === mascot)
@@ -533,8 +695,8 @@ export default class ClaudeMascotsExtension extends Extension {
 
     // Pick the prop for a new mascot. It prefers a prop that no other mascot
     // in the bar has right now, so they all look different.
-    _chooseDesign(sessionId) {
-        let design = designs.get(sessionId);
+    _chooseDesign(key) {
+        let design = designs.get(key);
         if (design)
             return design;
 
@@ -545,10 +707,10 @@ export default class ClaudeMascotsExtension extends Extension {
         const free = names.filter(name => count(name) === fewest);
 
         design = {
-            prop: free[numberFrom(sessionId) % free.length],
+            prop: free[numberFrom(key) % free.length],
             accent: null,   // the colour of the chat, once the note says it
         };
-        designs.set(sessionId, design);
+        designs.set(key, design);
         return design;
     }
 
@@ -753,16 +915,47 @@ export default class ClaudeMascotsExtension extends Extension {
 
     // ---- windows --------------------------------------------------------
 
-    _rememberWindow(sessionId) {
-        const window = global.display.focus_window;
-        if (window && window.get_window_type() === Meta.WindowType.NORMAL)
-            windowIds.set(sessionId, window.get_id());
+    _windows() {
+        return global.get_window_actors().map(a => a.meta_window).filter(w => w);
     }
 
-    _findWindow(sessionId) {
-        const windows = global.get_window_actors().map(a => a.meta_window);
-        const id = windowIds.get(sessionId);
-        const known = windows.find(w => w.get_id() === id);
+    _rememberWindow(session) {
+        const window = global.display.focus_window;
+        if (!window || window.get_window_type() !== Meta.WindowType.NORMAL)
+            return;
+
+        const id = window.get_id();
+        if (session.background) {
+            // A background chat can also get a message from another Claude,
+            // while you look at something else. So only believe a terminal,
+            // or a window that is already known to show a Claude.
+            const known = [...windowIds.values()].includes(id);
+            if (!known && !TERMINALS.test(window.get_wm_class() ?? ''))
+                return;
+            lastWindow.background = id;
+        }
+        lastWindow.any = id;
+        windowIds.set(session.id, id);
+    }
+
+    _forgetWindow(id) {
+        if (!id || !this._sessions)
+            return;
+        for (const [sessionId, windowId] of windowIds) {
+            if (windowId === id)
+                windowIds.delete(sessionId);
+        }
+        if (lastWindow.background === id)
+            lastWindow.background = 0;
+        if (lastWindow.any === id)
+            lastWindow.any = 0;
+        this._regroup();
+        this._markActive();
+    }
+
+    _findWindow(mascot) {
+        const windows = this._windows();
+        const known = windows.find(w => w.get_id() === mascot.windowId);
         if (known)
             return known;
 
@@ -780,15 +973,18 @@ export default class ClaudeMascotsExtension extends Extension {
         const front = global.display.focus_window;
         for (const mascot of this._mascots.values()) {
             mascot.setActive(Boolean(front) &&
-                this._findWindow(mascot.sessionId) === front);
+                this._findWindow(mascot) === front);
         }
     }
 
     _openWindow(mascot) {
-        const window = this._findWindow(mascot.sessionId);
+        const window = this._findWindow(mascot);
         if (window) {
             this._hideTip();
             Main.activateWindow(window);
+        } else if (mascot.key === 'background') {
+            this._showTip(mascot,
+                'These chats run in the background. Open them with “claude agents” in a terminal.');
         } else {
             this._showTip(mascot,
                 'I don’t know this window yet. Type something in that Claude once.');
@@ -797,21 +993,37 @@ export default class ClaudeMascotsExtension extends Extension {
 
     // ---- the small label under a mascot ---------------------------------
 
+    // What the label says: the folder and the status, or how many chats the
+    // mascot stands for and what they are doing.
+    _tipText(mascot) {
+        // Spare background chats that were never used do not count.
+        const chats = mascot.sessions.filter(s =>
+            !(s.background && s.status === 'idle'));
+
+        if (chats.length > 1) {
+            const parts = [];
+            for (const status of [...URGENCY].reverse()) {
+                const n = chats.filter(s => s.status === status).length;
+                if (n > 0)
+                    parts.push(`${n} ${COUNT_TEXT[status]}`);
+            }
+            return `${chats.length} chats · ${parts.join(', ')}`;
+        }
+
+        let folder = 'Claude';
+        if (mascot.cwd === GLib.get_home_dir())
+            folder = 'Home';
+        else if (mascot.cwd)
+            folder = GLib.path_get_basename(mascot.cwd);
+        return `${folder} · ${STATUS_TEXT[mascot.status] ?? mascot.status}`;
+    }
+
     _showTip(mascot, text = null) {
         this._hideTip();
 
-        if (!text) {
-            let folder = 'Claude';
-            if (mascot.cwd === GLib.get_home_dir())
-                folder = 'Home';
-            else if (mascot.cwd)
-                folder = GLib.path_get_basename(mascot.cwd);
-            text = `${folder} · ${STATUS_TEXT[mascot.status] ?? mascot.status}`;
-        }
-
         const tip = new St.Label({
             style_class: 'dash-label claude-mascot-tip',
-            text,
+            text: text ?? this._tipText(mascot),
         });
         Main.uiGroup.add_child(tip);
 

@@ -5,9 +5,10 @@
 #
 #   test-desktop.sh start            start (or restart) it with the current code
 #   test-desktop.sh stop             stop it and everything it started
-#   test-desktop.sh note ID STATUS [EVENT] [FOLDER] [COLOUR]
+#   test-desktop.sh note ID STATUS [EVENT] [FOLDER] [COLOUR] [KIND] [PID]
 #                                    fake a Claude session (STATUS: idle, working,
-#                                    done, waiting, or "gone" to end it)
+#                                    done, waiting, or "gone" to end it; KIND: bg
+#                                    for a background chat)
 #   test-desktop.sh shot NAME [X Y W H]
 #                                    photo of the screen -> prints the file name
 #   test-desktop.sh eval 'JS'        run JavaScript inside the test shell
@@ -97,8 +98,9 @@ note)
         rm -f "$d/$2.json"
     else
         jq -cn --arg id "$2" --arg status "$3" --arg event "${4:-Test}" \
-            --arg cwd "${5:-$HOME/Example}" --arg color "${6:-}" --argjson ts "$(date +%s%3N)" \
-            '{session_id: $id, status: $status, event: $event, cwd: $cwd, color: $color, pid: 0, ts: $ts}' \
+            --arg cwd "${5:-$HOME/Example}" --arg color "${6:-}" --arg kind "${7:-}" \
+            --argjson pid "${8:-0}" --argjson ts "$(date +%s%3N)" \
+            '{session_id: $id, status: $status, event: $event, cwd: $cwd, color: $color, kind: $kind, pid: $pid, ts: $ts}' \
             > "$d/.$2.tmp" && mv -f "$d/.$2.tmp" "$d/$2.json"
     fi
     ;;
@@ -128,6 +130,6 @@ log)
     grep -iE "$uuid|JS ERROR|CRITICAL" "$root/shell.log" | grep -v DING | tail -20
     ;;
 *)
-    sed -n '2,23p' "$0"
+    sed -n '2,/^$/p' "$0"
     ;;
 esac
