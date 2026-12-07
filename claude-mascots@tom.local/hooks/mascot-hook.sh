@@ -17,6 +17,9 @@
 # The note also carries the colour of the chat (the one set with /color), so
 # the mascot can wear it, and whether the session is a background chat.
 #
+# Every message you send also earns one coin (for unlocking new looks). The
+# coins are counted in ~/.local/share/claude-mascots/coins.
+#
 # This script must never print anything and never fail: what it prints at
 # session start would be read by Claude, and an error could block a prompt.
 
@@ -59,6 +62,11 @@ case "$event" in
         ;;
     UserPromptSubmit)
         status=working
+        # One coin for this message. The number of coins is the size of the
+        # file: adding one letter stays correct even when two Claudes do it
+        # at the same moment.
+        data="${XDG_DATA_HOME:-$HOME/.local/share}/claude-mascots"
+        { mkdir -p "$data" && printf c >> "$data/coins"; } 2>/dev/null
         ;;
     PreToolUse)
         # Claude asks a question or shows a plan to approve.

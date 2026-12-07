@@ -42,6 +42,7 @@ ext="$HOME/.local/share/gnome-shell/extensions/$uuid"
 ours() { jq -e --arg m "$uuid/hooks/mascot-hook.sh" "$1" "$settings"; }
 count_ours='[.hooks[][] | .hooks[] | select(.command | contains($m))] | length'
 enabled() { gsettings get org.gnome.shell enabled-extensions | grep -q "$uuid"; }
+mascot_setting() { gsettings --schemadir "$ext/schemas" "$1" org.gnome.shell.extensions.claude-mascots "${@:2}"; }
 reset() { rm -rf "$HOME/.claude" "$HOME/.local" "$HOME/.cache"; gsettings reset org.gnome.shell enabled-extensions; gsettings reset org.gnome.shell disabled-extensions; }
 
 echo "== fresh computer, Claude Code never configured"
@@ -50,6 +51,9 @@ check "install runs" "$repo/install.sh"
 check "extension copied" test -f "$ext/extension.js"
 check "dev tools not copied" not test -e "$ext/dev"
 check "hook script can be run" test -x "$ext/hooks/mascot-hook.sh"
+check "settings window copied" test -f "$ext/prefs.js"
+check "settings prepared" test -s "$ext/schemas/gschemas.compiled"
+check "settings can be read, sounds are off" test "$(mascot_setting get sounds-enabled)" = false
 check "settings created, private" test "$(stat -c %a "$settings")" = 600
 check "nine hooks added" ours "$count_ours == 9"
 check "question hook has its matcher" ours '.hooks.PreToolUse[0].matcher == "AskUserQuestion|ExitPlanMode"'
@@ -67,9 +71,18 @@ echo "== the hook writes a status note"
 printf '%s' '{"session_id":"abc-123","hook_event_name":"UserPromptSubmit","cwd":"/tmp"}' |
     sh -c "$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' "$settings")"
 check "note written" jq -e '.status == "working" and .session_id == "abc-123"' "$HOME/.cache/claude-mascots/abc-123.json"
+check "one coin for the message" test "$(stat -c %s "$HOME/.local/share/claude-mascots/coins")" = 1
+printf '%s' '{"session_id":"abc-123","hook_event_name":"Stop","cwd":"/tmp"}' |
+    sh -c "$(jq -r '.hooks.Stop[0].hooks[0].command' "$settings")"
+check "no coin for Claude's answer" test "$(stat -c %s "$HOME/.local/share/claude-mascots/coins")" = 1
 
 echo "== uninstall on that computer"
+mascot_setting set sounds-enabled true
+mascot_setting set unlocked "['torch']"
+check "a setting was saved" test "$(dconf read /org/gnome/shell/extensions/claude-mascots/sounds-enabled)" = true
 check "uninstall runs" "$repo/uninstall.sh"
+check "coins removed" not test -e "$HOME/.local/share/claude-mascots"
+check "settings removed" test -z "$(dconf dump /org/gnome/shell/extensions/claude-mascots/)"
 check "hooks gone, file is empty again" jq -e '. == {}' "$settings"
 check "extension removed" not test -e "$ext"
 check "status notes removed" not test -e "$HOME/.cache/claude-mascots"
@@ -108,6 +121,18 @@ sleep 1
 check "uninstall runs" "$repo/uninstall.sh"
 check "only the user's hooks are left" jq -e '.hooks == {Stop: [{hooks: [{type: "command", command: "play-sound", async: true}]}], PreToolUse: [{matcher: "Bash", hooks: [{type: "command", command: "my-check"}]}], PreCompact: []}' "$settings"
 check "other extension still on" sh -c "gsettings get org.gnome.shell enabled-extensions | grep -q other@example.com"
+
+echo "== an update keeps coins, settings and unlocked looks"
+reset
+"$repo/install.sh" >/dev/null 2>&1
+mkdir -p "$HOME/.local/share/claude-mascots"
+printf ccccc > "$HOME/.local/share/claude-mascots/coins"
+mascot_setting set unlocked "['torch']"
+mascot_setting set coins-spent 3
+check "install runs again" "$repo/install.sh"
+check "coins kept" test "$(stat -c %s "$HOME/.local/share/claude-mascots/coins")" = 5
+check "unlocked look kept" test "$(mascot_setting get unlocked)" = "['torch']"
+check "spent coins kept" test "$(mascot_setting get coins-spent)" = 3
 
 echo "== broken settings file"
 reset

@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/* Things that both the top bar (extension.js) and the settings window
+ * (prefs.js) need: the coins and the sounds.
+ *
+ * Coins: the hook adds one letter to the file "coins" for every message you
+ * send to Claude. The size of that file is the number of coins ever earned.
+ * What was spent on looks is kept in the settings, so
+ *     coins you have = coins earned - coins spent
+ */
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+
+const DATA_DIR = 'claude-mascots';
+
+// The file the hook counts the coins in.
+export function coinsFile() {
+    return Gio.File.new_for_path(
+        GLib.build_filenamev([GLib.get_user_data_dir(), DATA_DIR, 'coins']));
+}
+
+// How many coins were ever earned.
+export function coinsEarned() {
+    try {
+        const info = coinsFile().query_info('standard::size',
+            Gio.FileQueryInfoFlags.NONE, null);
+        return info.get_size();
+    } catch {
+        return 0;   // no message sent yet
+    }
+}
+
+// How many coins there are to spend. `settings` may be null.
+export function coinsLeft(settings) {
+    const spent = settings?.get_int('coins-spent') ?? 0;
+    return Math.max(0, coinsEarned() - spent);
+}
+
+/* The sounds to choose from: the short ones that come with Ubuntu and GNOME.
+ * Only those that are on this computer are offered. */
+const SOUNDS = [
+    ['Complete', 'freedesktop/stereo/complete.oga'],
+    ['Bell', 'freedesktop/stereo/bell.oga'],
+    ['Message', 'freedesktop/stereo/message.oga'],
+    ['New message', 'freedesktop/stereo/message-new-instant.oga'],
+    ['Attention', 'freedesktop/stereo/window-attention.oga'],
+    ['Plug', 'freedesktop/stereo/device-added.oga'],
+    ['Ubuntu: complete', 'Yaru/stereo/complete.oga'],
+    ['Ubuntu: bell', 'Yaru/stereo/bell.oga'],
+    ['Ubuntu: message', 'Yaru/stereo/message.oga'],
+    ['Ubuntu: new message', 'Yaru/stereo/message-new-instant.oga'],
+    ['Ubuntu: question', 'Yaru/stereo/dialog-question.oga'],
+    ['Ubuntu: plug', 'Yaru/stereo/device-added.oga'],
+    ['GNOME: click', 'gnome/default/alerts/click.ogg'],
+    ['GNOME: string', 'gnome/default/alerts/string.ogg'],
+    ['GNOME: swing', 'gnome/default/alerts/swing.ogg'],
+    ['GNOME: hum', 'gnome/default/alerts/hum.ogg'],
+];
+
+// [{name, path}] of the sounds that exist here.
+export function soundChoices() {
+    const choices = [];
+    for (const [name, file] of SOUNDS) {
+        for (const dir of GLib.get_system_data_dirs()) {
+            const path = GLib.build_filenamev([dir, 'sounds', file]);
+            if (GLib.file_test(path, GLib.FileTest.IS_REGULAR)) {
+                choices.push({name, path});
+                break;
+            }
+        }
+    }
+    return choices;
+}
+
+// The command that plays a sound file, or null if this computer has no
+// program for it. `volume` is in percent.
+export function playCommand(path, volume = 100) {
+    const loud = Math.max(0, Math.min(100, Number(volume) || 0)) / 100;
+    const players = [
+        ['pw-play', `--volume=${loud.toFixed(2)}`, path],
+        ['paplay', `--volume=${Math.round(loud * 65536)}`, path],
+        ['canberra-gtk-play', '-f', path],
+    ];
+    return players.find(argv => GLib.find_program_in_path(argv[0])) ?? null;
+}
+
+// Play a sound file. Returns false if that was not possible.
+export function playSound(path, volume = 100) {
+    if (!path || !GLib.file_test(path, GLib.FileTest.IS_REGULAR))
+        return false;
+    const argv = playCommand(path, volume);
+    if (!argv)
+        return false;
+    try {
+        Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_SILENCE |
+            Gio.SubprocessFlags.STDERR_SILENCE);
+        return true;
+    } catch {
+        return false;
+    }
+}

@@ -27,6 +27,45 @@ export default class TestHelper extends Extension {
                     shooter.screenshot(false, stream, (o, res) => done(o, res, r => o.screenshot_finish(r)));
                 return 'ok';
             },
+            // Moves the mouse to a spot and clicks there (button 3: right).
+            click(x, y, button = 1) {
+                const seat = Clutter.get_default_backend().get_default_seat();
+                this._mouse ??= seat.create_virtual_device(
+                    Clutter.InputDeviceType.POINTER_DEVICE);
+                const code = button === 3
+                    ? Clutter.BUTTON_SECONDARY : Clutter.BUTTON_PRIMARY;
+                const steps = [
+                    () => this._mouse.notify_absolute_motion(GLib.get_monotonic_time(), x, y),
+                    () => this._mouse.notify_button(GLib.get_monotonic_time(), code,
+                        Clutter.ButtonState.PRESSED),
+                    () => this._mouse.notify_button(GLib.get_monotonic_time(), code,
+                        Clutter.ButtonState.RELEASED),
+                ];
+                steps.forEach((step, i) => GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+                    100 * i, () => {
+                        step();
+                        return GLib.SOURCE_REMOVE;
+                    }));
+                return 'ok';
+            },
+            // Turns the mouse wheel at a spot, `clicks` notches down (or up,
+            // if negative).
+            scroll(x, y, clicks) {
+                const seat = Clutter.get_default_backend().get_default_seat();
+                this._mouse ??= seat.create_virtual_device(
+                    Clutter.InputDeviceType.POINTER_DEVICE);
+                const way = clicks < 0
+                    ? Clutter.ScrollDirection.UP : Clutter.ScrollDirection.DOWN;
+                this._mouse.notify_absolute_motion(GLib.get_monotonic_time(), x, y);
+                for (let i = 1; i <= Math.abs(clicks); i++) {
+                    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 60 * i, () => {
+                        this._mouse.notify_discrete_scroll(GLib.get_monotonic_time(),
+                            way, Clutter.ScrollSource.WHEEL);
+                        return GLib.SOURCE_REMOVE;
+                    });
+                }
+                return 'ok';
+            },
             // Takes `count` photos of one part of the screen, one every
             // `interval` milliseconds, as 0000.png, 0001.png, ... in `dir`.
             record(dir, count, interval, x, y, w, h) {

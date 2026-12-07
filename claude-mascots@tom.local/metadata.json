@@ -1,7 +1,7 @@
 {
   "uuid": "claude-mascots@tom.local",
   "name": "Claude Mascots",
-  "description": "One little mascot in the top bar for every window with Claude Code in it. It waits at the left side of the bar while Claude works and walks to the right corner when Claude is finished or needs you. Click a mascot to open its window. Unofficial fan project, not made by Anthropic. Needs the hooks that install.sh sets up.",
+  "description": "One little mascot in the top bar for every window with Claude Code in it. It waits at the left side of the bar while Claude works and walks to the right corner when Claude is finished or needs you. Click a mascot to open its window, right-click it for its look, sounds and settings. Every message earns a coin, and coins unlock new looks. Unofficial fan project, not made by Anthropic. Needs the hooks that install.sh sets up.",
   "url": "https://github.com/Skouldog/claude-mascots",
   "shell-version": [
     "46",
@@ -11,6 +11,7 @@
     "50",
     "51"
   ],
-  "version": 4,
-  "version-name": "0.4"
+  "version": 5,
+  "version-name": "0.5",
+  "settings-schema": "org.gnome.shell.extensions.claude-mascots"
 }

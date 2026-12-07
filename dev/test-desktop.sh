@@ -11,6 +11,12 @@
 #                                    for a background chat)
 #   test-desktop.sh shot NAME [X Y W H]
 #                                    photo of the screen -> prints the file name
+#   test-desktop.sh click X Y [right]
+#                                    click there with the mouse (right: the
+#                                    right button)
+#   test-desktop.sh scroll X Y N     turn the mouse wheel there, N notches down
+#                                    (up, if N is negative)
+#   test-desktop.sh coins N          pretend that N coins were earned
 #   test-desktop.sh eval 'JS'        run JavaScript inside the test shell
 #   test-desktop.sh app COMMAND...   open a program inside the test desktop
 #   test-desktop.sh record DIR COUNT MS X Y W H
@@ -20,6 +26,11 @@
 #
 # The screen is 2880 x 600 at 200 % unless you say otherwise:
 #   MASCOTS_TEST_SIZE=1920x400 MASCOTS_TEST_SCALE=1 test-desktop.sh start
+#
+# The test desktop has no loudspeaker. To see which sounds would be played,
+# put a stand-in for "pw-play" (a script that writes down how it was called)
+# into a folder and name that folder when you start:
+#   MASCOTS_TEST_BIN=/some/folder test-desktop.sh start
 
 here=$(dirname "$(readlink -f "$0")")
 uuid=claude-mascots@tom.local
@@ -60,8 +71,11 @@ start)
     chmod 700 "$root/run"
     ln -sfn "$(dirname "$here")/$uuid" "$ext/$uuid"
     ln -sfn "$here/testhelper@test" "$ext/testhelper@test"
+    # The settings need a compiled description (install.sh does the same).
+    glib-compile-schemas "$(dirname "$here")/$uuid/schemas"
     rm -f "$root/bus-address"
-    setsid nohup env -i HOME="$root/home" PATH=/usr/local/bin:/usr/bin:/bin LANG=en_US.UTF-8 \
+    setsid nohup env -i HOME="$root/home" \
+        PATH="${MASCOTS_TEST_BIN:+$MASCOTS_TEST_BIN:}/usr/local/bin:/usr/bin:/bin" LANG=en_US.UTF-8 \
         XDG_RUNTIME_DIR="$root/run" XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=ubuntu:GNOME \
         XDG_DATA_DIRS="/usr/share/ubuntu:/usr/share/gnome:/usr/local/share/:/usr/share/" \
         ROOT="$root" UUID="$uuid" SIZE="$size" MODE="$mode" dbus-run-session -- bash -c '
@@ -118,6 +132,20 @@ record)
     mkdir -p "$2"
     js "T.record('$2', $3, $4, $5, $6, $7, $8)" >/dev/null
     echo "$2"
+    ;;
+click)
+    button=1
+    [ "$4" = right ] && button=3
+    js "T.click($2, $3, $button)" >/dev/null
+    sleep 0.6
+    ;;
+scroll)
+    js "T.scroll($2, $3, $4)" >/dev/null
+    sleep 1
+    ;;
+coins)
+    mkdir -p "$root/home/.local/share/claude-mascots"
+    head -c "$2" /dev/zero | tr '\0' c > "$root/home/.local/share/claude-mascots/coins"
     ;;
 eval)
     js "$2"

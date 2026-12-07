@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The settings of Claude Mascots. Change them in the settings window
+     (right-click a mascot), not here: these are only the starting values. -->
+<schemalist>
+  <schema id="org.gnome.shell.extensions.claude-mascots"
+          path="/org/gnome/shell/extensions/claude-mascots/">
+
+    <key name="sounds-enabled" type="b">
+      <default>false</default>
+      <summary>Play a sound when Claude is finished or needs you</summary>
+    </key>
+
+    <key name="sound-done" type="s">
+      <default>'/usr/share/sounds/freedesktop/stereo/complete.oga'</default>
+      <summary>Sound file for "Claude is finished" (empty: no sound)</summary>
+    </key>
+
+    <key name="sound-waiting" type="s">
+      <default>'/usr/share/sounds/freedesktop/stereo/bell.oga'</default>
+      <summary>Sound file for "Claude needs you" (empty: no sound)</summary>
+    </key>
+
+    <key name="sound-volume" type="i">
+      <range min="0" max="100"/>
+      <default>100</default>
+      <summary>How loud the sounds are, in percent</summary>
+    </key>
+
+    <key name="unlocked" type="as">
+      <default>[]</default>
+      <summary>The looks that were unlocked with coins</summary>
+    </key>
+
+    <key name="coins-spent" type="i">
+      <range min="0"/>
+      <default>0</default>
+      <summary>How many coins were spent on looks</summary>
+    </key>
+
+    <key name="prefs-page" type="s">
+      <default>''</default>
+      <summary>The page the settings window should show next (set by the mascot menu)</summary>
+    </key>
+
+  </schema>
+</schemalist>

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Removes Claude Mascots again: the hooks in Claude Code's settings.json
-# (a backup of the file is made first), the extension, and its status notes.
+# (a backup of the file is made first), the extension, its status notes, its
+# settings, and the coins with the looks they unlocked.
 #
 #   ./uninstall.sh
 
@@ -16,6 +17,7 @@ dest="$data_home/gnome-shell/extensions/$UUID"
 claude_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 settings="$claude_dir/settings.json"
 notes="${XDG_CACHE_HOME:-$HOME/.cache}/claude-mascots"
+coins="$data_home/claude-mascots"
 
 say()  { printf '%s\n' "$*"; }
 ok()   { printf '  \342\234\223 %s\n' "$*"; }
@@ -91,6 +93,13 @@ fi
 
 rm -rf "$notes"
 ok "status notes removed"
+
+# The settings, the coins and the unlocked looks.
+rm -rf "$coins"
+if command -v dconf >/dev/null 2>&1; then
+    dconf reset -f /org/gnome/shell/extensions/claude-mascots/ 2>/dev/null || true
+fi
+ok "settings and coins removed"
 
 say
 say "Done. Claude Mascots is gone. Any mascot still on screen disappears when"

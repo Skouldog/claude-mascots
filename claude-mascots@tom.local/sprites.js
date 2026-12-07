@@ -96,6 +96,12 @@ export const FRAMES = {
 // to hold are attached there. Hats always sit on the top row of the head.
 const HAND_ROW = {stand: 4, workA: 4, workB: 3, walkA: 4, walkB: 4, armsUp: 2};
 
+// The colours of the mascot itself.
+export const MASCOT_COLORS = {
+    body: [0.851, 0.467, 0.341],    // Claude orange, #D97757
+    eye: [0.13, 0.09, 0.07],
+};
+
 const GOLD = [0.949, 0.757, 0.306];
 const WHITE = [1, 1, 1];
 const STEEL = [0.816, 0.855, 0.890];
@@ -116,6 +122,9 @@ export const CHAT_COLORS = {
 
 /* Props. Every mascot wears exactly one.
  *
+ *   name     what it is called in the menu and in the settings
+ *   price    how many coins it costs to unlock. Without a price it is free
+ *            and there from the start.
  *   on       'head': a hat, 12 squares wide like the mascot
  *            'hand': something to hold in the right hand
  *   colors   which letter is which colour
@@ -133,6 +142,7 @@ export const CHAT_COLORS = {
  */
 export const PROPS = {
     wizardHat: {
+        name: 'Wizard hat',
         on: 'head',
         colors: {p: [0.573, 0.451, 0.902], y: GOLD},
         accent: 'p',
@@ -145,6 +155,7 @@ export const PROPS = {
         ],
     },
     archerHat: {
+        name: 'Archer hat',
         on: 'head',
         colors: {g: [0.365, 0.722, 0.384], f: [0.965, 0.933, 0.851]},
         accent: 'g',
@@ -157,6 +168,7 @@ export const PROPS = {
         ],
     },
     crown: {
+        name: 'Crown',
         on: 'head',
         colors: {y: GOLD, r: [0.898, 0.282, 0.302]},
         accent: 'r',
@@ -167,6 +179,7 @@ export const PROPS = {
         ],
     },
     darkHelmet: {
+        name: 'Dark helmet',
         on: 'head',
         colors: {
             d: [0.337, 0.357, 0.431],   // dark steel
@@ -184,6 +197,7 @@ export const PROPS = {
         ],
     },
     staff: {
+        name: 'Magic staff',
         on: 'hand',
         colors: {c: [0.361, 0.839, 0.941], w: WHITE, b: WOOD},
         accent: 'c',
@@ -206,6 +220,7 @@ export const PROPS = {
         ],
     },
     sword: {
+        name: 'Sword',
         on: 'hand',
         colors: {s: STEEL, g: GOLD, h: [0.608, 0.404, 0.275]},
         accent: 's',
@@ -222,6 +237,7 @@ export const PROPS = {
         ],
     },
     bow: {
+        name: 'Bow',
         on: 'hand',
         colors: {b: [0.776, 0.565, 0.353], s: [0.620, 0.620, 0.600]},
         accent: 'b',
@@ -238,6 +254,7 @@ export const PROPS = {
         ],
     },
     potion: {
+        name: 'Potion',
         on: 'hand',
         colors: {
             k: WOOD,                    // cork
@@ -255,7 +272,188 @@ export const PROPS = {
             'lll',
         ],
     },
+
+    // ---- from here on: looks that are unlocked with coins ----
+
+    torch: {
+        name: 'Torch',
+        price: 10,
+        on: 'hand',
+        colors: {o: [0.965, 0.490, 0.180], y: [0.992, 0.859, 0.357], b: WOOD},
+        accent: 'o',
+        col: 11,
+        grip: 5,
+        twinkle: {o: 'y', y: 'o'},     // the flame flickers
+        art: [
+            '..o',
+            '.oo',
+            'oyo',
+            'oyo',
+            '.b.',
+            '.b.',
+            '.b.',
+        ],
+    },
+    mushroomCap: {
+        name: 'Mushroom cap',
+        price: 20,
+        on: 'head',
+        colors: {r: [0.871, 0.255, 0.275], w: [0.980, 0.965, 0.925]},
+        accent: 'r',
+        sink: 1,
+        art: [
+            '...rrrrrr...',
+            '..rwwrrrrr..',
+            '.rrwwrrrwrr.',
+            '.rrrrrrrrrr.',
+        ],
+    },
+    shield: {
+        name: 'Shield',
+        price: 30,
+        on: 'hand',
+        colors: {s: STEEL, c: [0.325, 0.573, 0.973], y: GOLD},
+        accent: 'c',
+        col: 10,
+        grip: 2,
+        art: [
+            'ssss',
+            'sccs',
+            'sycs',
+            'sccs',
+            '.ss.',
+        ],
+    },
+    jesterHat: {
+        name: 'Jester hat',
+        price: 40,
+        on: 'head',
+        colors: {r: [0.871, 0.255, 0.275], b: [0.275, 0.490, 0.902], y: GOLD},
+        accent: 'r',
+        sink: 1,
+        art: [
+            'y..........y',
+            'rr........bb',
+            '.rrr....bbb.',
+            '..rrrrbbbb..',
+            '..rrrrbbbb..',
+        ],
+    },
+    axe: {
+        name: 'Battle axe',
+        price: 50,
+        on: 'hand',
+        colors: {s: STEEL, b: WOOD},
+        accent: 's',
+        col: 11,
+        grip: 5,
+        art: [
+            '.b.s',
+            '.bss',
+            '.bss',
+            '.b.s',
+            '.b..',
+            '.b..',
+            '.b..',
+        ],
+    },
+    banner: {
+        name: 'Banner',
+        price: 75,
+        on: 'hand',
+        colors: {f: [0.871, 0.255, 0.275], y: GOLD, b: WOOD},
+        accent: 'f',
+        col: 11,
+        grip: 6,
+        planted: true,
+        art: [
+            '.y...',
+            '.bfff',
+            '.bfff',
+            '.bff.',
+            '.b...',
+            '.b...',
+            '.b...',
+            '.b...',
+            '.b...',
+            '.b...',
+            '.b...',
+        ],
+    },
+    knightHelmet: {
+        name: 'Knight helmet',
+        price: 100,
+        on: 'head',
+        colors: {
+            s: STEEL,
+            d: [0.290, 0.314, 0.380],   // the slit of the visor
+            r: [0.871, 0.255, 0.275],   // plume
+        },
+        accent: 'r',
+        sink: 2,
+        art: [
+            '.......rr...',
+            '.....rrr....',
+            '...ssssss...',
+            '..ssssssss..',
+            '..sdddddds..',
+        ],
+    },
+    halo: {
+        name: 'Halo',
+        price: 150,
+        on: 'head',
+        colors: {y: [0.992, 0.875, 0.412]},
+        accent: 'y',
+        sink: 0,
+        art: [
+            '....yyyy....',
+            '..yy....yy..',
+            '....yyyy....',
+            '............',
+        ],
+    },
 };
+
+// Is this look there for the taking? `unlocked` is the list of names of
+// the looks that were bought with coins.
+export function isOwned(name, unlocked = []) {
+    const prop = PROPS[name];
+    return Boolean(prop) && (!prop.price || unlocked.includes(name));
+}
+
+/* A coin, for the menu and the settings window. */
+export const COIN = {
+    colors: {
+        y: GOLD,
+        w: [1.000, 0.925, 0.616],   // shine
+        d: [0.769, 0.561, 0.176],   // shade
+    },
+    art: [
+        '.yyyy.',
+        'ywwyyd',
+        'ywyydd',
+        'yyyydd',
+        'yyyddd',
+        '.dddd.',
+    ],
+};
+
+// Paints a small picture that is made of letters, like the ones above.
+// `cell` is the size of one square.
+export function drawArt(cr, picture, x, y, cell) {
+    cr.setAntialias(Cairo.Antialias.NONE);
+    for (const letter of Object.keys(picture.colors)) {
+        picture.art.forEach((row, r) => {
+            for (let c = 0; c < row.length; c++) {
+                if (row[c] === letter)
+                    cr.rectangle(x + c * cell, y + r * cell, cell, cell);
+            }
+        });
+        cr.setSourceRGB(...picture.colors[letter]);
+        cr.fill();
+    }
+}
 
 /* A design says what a mascot looks like:
  *   prop     a name from PROPS (or null for no prop)

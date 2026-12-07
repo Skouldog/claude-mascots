@@ -3,5 +3,8 @@
 *.swp
 .DS_Store
 
+# made by install.sh and dev/test-desktop.sh from the .xml next to it
+gschemas.compiled
+
 # local Claude Code settings
 .claude/

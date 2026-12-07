@@ -8,7 +8,9 @@
  *     the left side of the bar. While Claude works it types.
  *   - When Claude is finished or needs you, it walks to the right corner,
  *     next to the tray icons, and waits there.
- *   - A click on a mascot opens its window.
+ *   - A click on a mascot opens its window. A right click opens a small
+ *     menu: the coins, the look of this mascot, sounds on or off, and the
+ *     settings window (prefs.js).
  *   - Several Claudes in one window share one mascot: tabs, and the chats
  *     that Claude Code runs in the background (its "agent view"). The mascot
  *     then shows the most urgent of them: one that needs you, else one that
@@ -18,6 +20,9 @@
  *   - Every mascot wears one prop (a hat, or something to hold), so they
  *     can be told apart. If the chat has a colour (/color), the prop takes
  *     it. The pixel art for all of it is in sprites.js.
+ *   - Every message you send to Claude earns one coin. Coins unlock more
+ *     looks, in the settings window.
+ *   - If you switch it on, a sound plays when a mascot walks to the corner.
  *
  * How it knows what Claude is doing: Claude Code runs the small script in
  * hooks/mascot-hook.sh whenever something happens. That script writes one
@@ -41,9 +46,14 @@ import Meta from 'gi://Meta';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-import {CHAT_COLORS, PROPS, canvasSize, drawSprite, twinkles} from './sprites.js';
+import {coinsLeft, playSound} from './shared.js';
+import {
+    CHAT_COLORS, COIN, MASCOT_COLORS, PROPS,
+    canvasSize, drawArt, drawSprite, isOwned, twinkles,
+} from './sprites.js';
 
 const STATUS_DIR = 'claude-mascots';
 
@@ -62,9 +72,6 @@ const ICON_SIZE = 24;
 const BOX_ACTIVE = 0.17;    // the mascot of the Claude window in front
 const BOX_HOVER = 0.13;     // added while the mouse is on a mascot
 
-const BODY_COLOR = [0.851, 0.467, 0.341];   // Claude orange, #D97757
-const EYE_COLOR = [0.13, 0.09, 0.07];
-
 const STATUSES = ['idle', 'working', 'done', 'waiting'];
 const HOME_STATUSES = ['idle', 'working'];
 
@@ -82,6 +89,12 @@ const COUNT_TEXT = {
     done: 'finished',
     waiting: 'waiting for you',
 };
+
+// Which sound belongs to which status (the names of the settings).
+const SOUND_FOR = {done: 'sound-done', waiting: 'sound-waiting'};
+
+// A sound is only played for something that has just happened.
+const SOUND_MAX_AGE_MS = 5000;
 
 // If one mascot stands for several chats, it shows the most urgent status.
 // From the least to the most urgent:
@@ -132,6 +145,60 @@ function bootTime() {
     return 0;
 }
 
+// A mascot that stands still, for the pictures in the menu.
+const STILL = {frame: 'stand', lift: 0, eyesClosed: false, look: 0, twinkle: false};
+const MENU_PICTURE_WIDTH = 32;  // room for the widest look
+const MENU_PICTURE_PAD = 4;
+const MENU_COIN_SIZE = 12;
+const BAR_COLOR = [0.075, 0.075, 0.075];
+
+// A small picture of a look, for the menu. It stands on a dark tile, like
+// in the top bar, so that light props can be seen in a light menu too.
+function lookPicture(prop) {
+    const design = {prop, accent: null};
+    const size = canvasSize(design);
+    const tileWidth = MENU_PICTURE_WIDTH + 2 * MENU_PICTURE_PAD;
+    const tileHeight = size.height + MENU_PICTURE_PAD;
+    const area = new St.DrawingArea({
+        style: `width: ${tileWidth}px; height: ${tileHeight}px;`,
+        y_align: Clutter.ActorAlign.CENTER,
+    });
+    area.connect('repaint', () => {
+        const cr = area.get_context();
+        const [width, height] = area.get_surface_size();
+        const px = width / tileWidth;
+        const radius = 5 * px;
+
+        cr.arc(width - radius, radius, radius, -Math.PI / 2, 0);
+        cr.arc(width - radius, height - radius, radius, 0, Math.PI / 2);
+        cr.arc(radius, height - radius, radius, Math.PI / 2, Math.PI);
+        cr.arc(radius, radius, radius, Math.PI, 1.5 * Math.PI);
+        cr.closePath();
+        cr.setSourceRGB(...BAR_COLOR);
+        cr.fill();
+
+        cr.translate(MENU_PICTURE_PAD * px, 0);
+        drawSprite(cr, size.width * px, size.height * px, STILL, MASCOT_COLORS, design);
+        cr.$dispose();
+    });
+    return area;
+}
+
+// A small coin, for the menu.
+function coinPicture() {
+    const area = new St.DrawingArea({
+        style: `width: ${MENU_COIN_SIZE}px; height: ${MENU_COIN_SIZE}px;`,
+        y_align: Clutter.ActorAlign.CENTER,
+    });
+    area.connect('repaint', () => {
+        const cr = area.get_context();
+        const [width] = area.get_surface_size();
+        drawArt(cr, COIN, 0, 0, width / COIN.art[0].length);
+        cr.$dispose();
+    });
+    return area;
+}
+
 // The soft box behind a mascot.
 function paintBox(cr, width, height, px, strength) {
     const radius = 6 * px;
@@ -153,6 +220,8 @@ class Mascot extends St.Button {
             can_focus: false,
             track_hover: true,
             opacity: 0,
+            // Left click: open the window. Right click: the menu.
+            button_mask: St.ButtonMask.ONE | St.ButtonMask.THREE,
         });
 
         this.key = key;         // what it stands for, see _keyFor()
@@ -175,23 +244,16 @@ class Mascot extends St.Button {
         this._poseKey = '';
         this._twinkles = twinkles(design);
 
-        // The drawing surface. A mascot that holds something is a bit wider.
-        const size = canvasSize(design);
-        this.pixelWidth = size.width * scale;
-        this.pixelHeight = size.height * scale;
-
-        this._canvas = new St.DrawingArea({
-            style_class: 'claude-mascot-canvas',
-            style: `width: ${size.width}px; height: ${size.height}px;`,
-        });
+        this._scale = scale;
+        this._canvas = new St.DrawingArea({style_class: 'claude-mascot-canvas'});
+        this._resize();
         this._canvas.connect('repaint', area => {
             const cr = area.get_context();
             const [width, height] = area.get_surface_size();
             const box = (this.active ? BOX_ACTIVE : 0) + (this.hover ? BOX_HOVER : 0);
             if (box > 0)
-                paintBox(cr, width, height, width / size.width, box);
-            drawSprite(cr, width, height, this._pose,
-                {body: BODY_COLOR, eye: EYE_COLOR}, this.design);
+                paintBox(cr, width, height, width / this._size.width, box);
+            drawSprite(cr, width, height, this._pose, MASCOT_COLORS, this.design);
             cr.$dispose();
         });
         this.connect('notify::hover', () => this._canvas.queue_repaint());
@@ -202,6 +264,26 @@ class Mascot extends St.Button {
         this.connect('destroy', () => {
             this._gone = true;
         });
+    }
+
+    // The drawing surface. A mascot that holds something is a bit wider.
+    _resize() {
+        this._size = canvasSize(this.design);
+        this.pixelWidth = this._size.width * this._scale;
+        this.pixelHeight = this._size.height * this._scale;
+        this._canvas.style =
+            `width: ${this._size.width}px; height: ${this._size.height}px;`;
+        this._canvas.queue_repaint();
+    }
+
+    // Wear another prop (a name from PROPS).
+    setProp(prop) {
+        if (this.design.prop === prop)
+            return;
+        this.design.prop = prop;
+        this._twinkles = twinkles(this.design);
+        this._poseKey = '';
+        this._resize();
     }
 
     // The colour of the chat, for the accent of the prop (null: none).
@@ -294,9 +376,21 @@ export default class ClaudeMascotsExtension extends Extension {
         this._tick = 0;
         this._layerX = 0;
         this._homeSlotMisplaced = false;
+        this._menu = null;              // the menu of a mascot, while it is open
+        this._enabledAt = Date.now();   // sounds are only for news after this
 
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         this._scale = scale;
+
+        // The settings: sounds, and the looks that were unlocked with coins.
+        // If they cannot be read (the extension was copied by hand instead
+        // of with install.sh), the mascots still work, without the menu.
+        try {
+            this._settings = this.getSettings();
+        } catch (e) {
+            console.warn(`claude-mascots: no settings, please run install.sh: ${e}`);
+            this._settings = null;
+        }
 
         this._homeSlot = new St.Widget({width: 0});
         this._cornerSlot = new St.Widget({width: 0});
@@ -382,6 +476,8 @@ export default class ClaudeMascotsExtension extends Extension {
         this._signals = null;
 
         this._hideTip();
+        this._closeMenu();
+        this._settings = null;
 
         for (const mascot of this._mascots.values())
             mascot.destroy();
@@ -626,9 +722,14 @@ export default class ClaudeMascotsExtension extends Extension {
 
         if (isNew) {
             mascot = new Mascot(key, this._chooseDesign(key), this._scale);
-            mascot.connect('clicked', () => this._openWindow(mascot));
+            mascot.connect('clicked', (_mascot, button) => {
+                if (button === Clutter.BUTTON_SECONDARY)
+                    this._openMenu(mascot);
+                else
+                    this._openWindow(mascot);
+            });
             mascot.connect('notify::hover', () => {
-                if (mascot.hover)
+                if (mascot.hover && !this._menu)
                     this._showTip(mascot);
                 else
                     this._hideTip();
@@ -656,6 +757,7 @@ export default class ClaudeMascotsExtension extends Extension {
             this._assignPlace(mascot);
             if (this._tipMascot === mascot)
                 this._showTip(mascot);
+            this._playSoundFor(lead);
         }
     }
 
@@ -681,6 +783,8 @@ export default class ClaudeMascotsExtension extends Extension {
         this._corner = this._corner.filter(m => m !== mascot);
         if (this._tipMascot === mascot)
             this._hideTip();
+        if (this._menu?.sourceActor === mascot)
+            this._closeMenu();
         mascot.walking = false;
         mascot.leave();
         this._updateSlots();
@@ -693,6 +797,13 @@ export default class ClaudeMascotsExtension extends Extension {
 
     // ---- looks ----------------------------------------------------------
 
+    // The names of the looks there are to choose from: the free ones, and
+    // those that were unlocked with coins.
+    _ownedLooks() {
+        const unlocked = this._settings?.get_strv('unlocked') ?? [];
+        return Object.keys(PROPS).filter(name => isOwned(name, unlocked));
+    }
+
     // Pick the prop for a new mascot. It prefers a prop that no other mascot
     // in the bar has right now, so they all look different.
     _chooseDesign(key) {
@@ -700,7 +811,7 @@ export default class ClaudeMascotsExtension extends Extension {
         if (design)
             return design;
 
-        const names = Object.keys(PROPS);
+        const names = this._ownedLooks();
         const inUse = [...this._mascots.values()].map(m => m.design.prop);
         const count = name => inUse.filter(used => used === name).length;
         const fewest = Math.min(...names.map(count));
@@ -911,6 +1022,105 @@ export default class ClaudeMascotsExtension extends Extension {
                 mascot.advance(this._tick);
             return GLib.SOURCE_CONTINUE;
         });
+    }
+
+    // ---- sounds ---------------------------------------------------------
+
+    // The sound for a mascot that has just finished or needs you. `session`
+    // is the chat that made the mascot change.
+    _playSoundFor(session) {
+        const key = SOUND_FOR[session.status];
+        if (!key || !this._settings?.get_boolean('sounds-enabled'))
+            return;
+        // Old news stays silent: what happened before the mascots came
+        // (back), for example during the lock screen, or a while ago.
+        if (session.stamp < this._enabledAt ||
+            Date.now() - session.stamp > SOUND_MAX_AGE_MS)
+            return;
+        playSound(this._settings.get_string(key),
+            this._settings.get_int('sound-volume'));
+    }
+
+    // ---- the menu (right click) -----------------------------------------
+
+    _openMenu(mascot) {
+        this._closeMenu();
+        this._hideTip();
+        if (!this._settings)
+            return;
+
+        const menu = new PopupMenu.PopupMenu(mascot, 0.5, St.Side.TOP);
+        Main.uiGroup.add_child(menu.actor);
+        menu.actor.hide();
+        // With the menus of the top bar, so it closes like they do.
+        Main.panel.menuManager.addMenu(menu);
+
+        // The coins. A click shows what they can buy.
+        const coins = coinsLeft(this._settings);
+        const purse = new PopupMenu.PopupMenuItem(coins === 1 ? '1 coin' : `${coins} coins`);
+        purse.insert_child_at_index(coinPicture(), 1);
+        purse.connect('activate', () => this._openSettings('looks'));
+        menu.addMenuItem(purse);
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+        // The look of this mascot: one of the looks you have.
+        const looks = new PopupMenu.PopupSubMenuMenuItem('Look');
+        for (const name of this._ownedLooks()) {
+            const item = new PopupMenu.PopupMenuItem(PROPS[name].name);
+            item.insert_child_at_index(lookPicture(name), 1);
+            item.setOrnament(name === mascot.design.prop
+                ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
+            item.connect('activate', () => this._setLook(mascot, name));
+            looks.menu.addMenuItem(item);
+        }
+        const more = new PopupMenu.PopupMenuItem('Unlock more looks…');
+        more.setOrnament(PopupMenu.Ornament.NONE);
+        more.connect('activate', () => this._openSettings('looks'));
+        looks.menu.addMenuItem(more);
+        menu.addMenuItem(looks);
+
+        const sounds = new PopupMenu.PopupSwitchMenuItem('Sounds',
+            this._settings.get_boolean('sounds-enabled'));
+        sounds.connect('toggled', (_item, on) =>
+            this._settings?.set_boolean('sounds-enabled', on));
+        menu.addMenuItem(sounds);
+
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        menu.addAction('Settings', () => this._openSettings('sounds'));
+
+        // A new menu is made for every right click; this one is thrown away
+        // as soon as it has closed.
+        menu.connect('menu-closed', () => {
+            if (this._menu === menu)
+                this._closeMenu();
+        });
+
+        this._menu = menu;
+        menu.open(true);
+    }
+
+    _closeMenu() {
+        const menu = this._menu;
+        if (!menu)
+            return;
+        this._menu = null;
+        Main.panel.menuManager.removeMenu(menu);
+        menu.destroy();
+    }
+
+    _setLook(mascot, name) {
+        if (this._mascots?.get(mascot.key) !== mascot)
+            return;
+        mascot.setProp(name);
+        // It may be wider or narrower now: make room and line up again.
+        this._updateSlots();
+        this._queueLayout();
+    }
+
+    // Open the settings window on one of its pages ('sounds' or 'looks').
+    _openSettings(page) {
+        this._settings?.set_string('prefs-page', page);
+        this.openPreferences();
     }
 
     // ---- windows --------------------------------------------------------

@@ -7,6 +7,7 @@
 #
 # What it does:
 #   1. copies the extension into ~/.local/share/gnome-shell/extensions/
+#      and prepares its settings
 #   2. adds the status hooks to Claude Code's settings.json (a backup of the
 #      file is made first; your other settings and hooks are left alone)
 #   3. switches the extension on
@@ -40,6 +41,9 @@ command -v gnome-shell >/dev/null 2>&1 ||
 
 command -v jq >/dev/null 2>&1 ||
     die "the small tool 'jq' is missing. Install it with:  sudo apt install jq   and run this script again."
+
+command -v glib-compile-schemas >/dev/null 2>&1 ||
+    die "the tool 'glib-compile-schemas' is missing. Install it with:  sudo apt install libglib2.0-bin   and run this script again."
 
 shell_version=$(gnome-shell --version 2>/dev/null | grep -oE '[0-9]+' | head -n 1 || true)
 supported=$(jq -r '."shell-version" | join(" ")' "$src/metadata.json")
@@ -75,6 +79,11 @@ mkdir -p "$(dirname "$dest")"
 rm -rf "$dest.new"
 cp -r "$src" "$dest.new"
 chmod +x "$dest.new/hooks/mascot-hook.sh"
+# The settings (sounds, unlocked looks) need a compiled description.
+if ! glib-compile-schemas --strict "$dest.new/schemas"; then
+    rm -rf "$dest.new"
+    die "could not prepare the settings of the extension."
+fi
 rm -rf "$dest"
 mv "$dest.new" "$dest"
 ok "extension copied to $dest"
