@@ -75,6 +75,15 @@ check "one coin for the message" test "$(stat -c %s "$HOME/.local/share/claude-m
 printf '%s' '{"session_id":"abc-123","hook_event_name":"Stop","cwd":"/tmp"}' |
     sh -c "$(jq -r '.hooks.Stop[0].hooks[0].command' "$settings")"
 check "no coin for Claude's answer" test "$(stat -c %s "$HOME/.local/share/claude-mascots/coins")" = 1
+printf '%s' '{"session_id":"abc-123","hook_event_name":"SessionEnd","reason":"clear","cwd":"/tmp"}' |
+    sh -c "$(jq -r '.hooks.SessionEnd[0].hooks[0].command' "$settings")"
+check "/clear keeps the note" test -e "$HOME/.cache/claude-mascots/abc-123.json"
+printf '%s' '{"session_id":"abc-123","hook_event_name":"SessionStart","source":"clear","cwd":"/tmp"}' |
+    sh -c "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$settings")"
+check "the note says the chat was cleared" jq -e '.source == "clear" and .status == "idle"' "$HOME/.cache/claude-mascots/abc-123.json"
+printf '%s' '{"session_id":"abc-123","hook_event_name":"SessionEnd","reason":"prompt_input_exit","cwd":"/tmp"}' |
+    sh -c "$(jq -r '.hooks.SessionEnd[0].hooks[0].command' "$settings")"
+check "the end of Claude removes the note" not test -e "$HOME/.cache/claude-mascots/abc-123.json"
 
 echo "== uninstall on that computer"
 mascot_setting set sounds-enabled true

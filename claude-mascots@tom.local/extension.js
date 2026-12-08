@@ -4,10 +4,11 @@
  *
  * One little mascot in the top bar for every window with Claude Code in it.
  *
- *   - While Claude works (or the session is fresh) the mascot stands at
- *     the left side of the bar. While Claude works it types.
- *   - When Claude is finished or needs you, it walks to the right corner,
- *     next to the tray icons, and waits there.
+ *   - While Claude works, the mascot types at the left side of the bar.
+ *   - Whenever it is your turn, the mascot is in the right corner, next to
+ *     the tray icons: it lies on the floor there while the session is fresh
+ *     and nothing was asked yet, it walks there and stands when Claude is
+ *     finished, and it hops there when Claude needs you.
  *   - A click on a mascot opens its window. A right click opens a small
  *     menu: the coins, the look of this mascot, sounds on or off, and the
  *     settings window (prefs.js).
@@ -20,9 +21,20 @@
  *   - Every mascot wears one prop (a hat, or something to hold), so they
  *     can be told apart. If the chat has a colour (/color), the prop takes
  *     it. The pixel art for all of it is in sprites.js.
+ *   - A folder can have a look of its own (in the menu: "Keep this look
+ *     for ..."). A Claude that starts there always wears it, and no other
+ *     mascot gets it, so a project is easy to find again.
  *   - Every message you send to Claude earns one coin. Coins unlock more
  *     looks, in the settings window.
- *   - If you switch it on, a sound plays when a mascot walks to the corner.
+ *   - If you switch it on, a sound plays when Claude is finished or needs
+ *     you, and an explosion when a mascot bursts.
+ *   - A new mascot comes out of a portal, or starts as an orange dot that
+ *     whirls and grows into it; either way it is wound up at first and
+ *     unwinds. When its window is closed, the mascot next to it strikes it
+ *     and it bursts. Whoever stands next to that gets blood on it, more
+ *     every time: after five it is bathed in it and drips.
+ *     /clear in a Claude washes its mascot (and so does its menu).
+ *     The pictures for this are in effects.js; both can be switched off.
  *
  * How it knows what Claude is doing: Claude Code runs the small script in
  * hooks/mascot-hook.sh whenever something happens. That script writes one
@@ -32,8 +44,9 @@
  * How the top bar is used:
  *   - "home slot":   an empty spacer at the end of the left side of the bar
  *                    (after the clock, if the clock is there too). It keeps
- *                    room free for the mascots that wait there.
- *   - "corner slot": the same, in front of the tray icons.
+ *                    room free for the mascots that work there.
+ *   - "corner slot": the same, in front of the tray icons, for the mascots
+ *                    that wait for you.
  *   - "layer":       an invisible, zero-width holder at the very right end
  *                    of the bar. All mascots live in it and are shifted to
  *                    their place, so they can walk freely across the bar.
@@ -49,10 +62,14 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {
+    BURST, DOT, PORTAL, drawBurst, drawDot, drawEmerging, drawPortal, makeBurst,
+} from './effects.js';
 import {coinsLeft, playSound} from './shared.js';
 import {
-    CHAT_COLORS, COIN, MASCOT_COLORS, PROPS,
-    canvasSize, drawArt, drawSprite, isOwned, twinkles,
+    BODY, CHAT_COLORS, COIN, MASCOT_COLORS, PROPS, UNBORN,
+    addBlood, animated, canvasSize, drawArt, drawSprite, isOwned, landingPose,
+    spriteGrid, twinkles,
 } from './sprites.js';
 
 const STATUS_DIR = 'claude-mascots';
@@ -73,7 +90,12 @@ const BOX_ACTIVE = 0.17;    // the mascot of the Claude window in front
 const BOX_HOVER = 0.13;     // added while the mouse is on a mascot
 
 const STATUSES = ['idle', 'working', 'done', 'waiting'];
-const HOME_STATUSES = ['idle', 'working'];
+// Who is at the left: those whose Claude works. All that wait for you are in
+// the corner.
+const HOME_STATUSES = ['working'];
+// A mascot that was not asked anything yet lies down. It stands for this
+// many steps first, when it has just come.
+const LIE_DOWN_AFTER = 4;
 
 const STATUS_TEXT = {
     idle: 'ready',
@@ -107,6 +129,17 @@ const HOP_FOR_ATTENTION = [
     2, 3, 4, 3, 2, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
+
+// Coming and going. Sizes are in pixels of a 100 % screen.
+const SPAWN_STYLES = ['portal', 'dot'];     // what "random" chooses from
+const SPAWN_ROOM = 10;          // room to each side of the body, for the portal
+                                // and for a new mascot that still turns
+const NEIGHBOUR_REACH = 14;     // mascots this near to each other are neighbours
+const STRIKE_MS = 430;          // a strike: lean back, lunge, and back again
+const STRIKE_BACK = 3;          // how far it leans back first
+const STRIKE_DEPTH = 6;         // how far into the other one it lunges
+const SWELL_MS = 240;           // a mascot with nobody near swells up and bursts
+const RESCAN_AFTER_CLOSE_MS = 1200;
 
 const TERMINALS = /ptyxis|terminal|console|kitty|alacritty|wezterm|ghostty|tilix|konsole|foot/i;
 
@@ -212,6 +245,56 @@ function paintBox(cr, width, height, px, strength) {
     cr.fill();
 }
 
+/* A picture that plays once among the mascots and then goes away: a portal
+ * or a burst. `paint(cr, width, height, seconds)` draws it. */
+const Effect = GObject.registerClass(
+class Effect extends St.DrawingArea {
+    _init(seconds, paint) {
+        super._init({reactive: false});
+
+        this.absX = 0;          // where its middle is on the screen
+        this.follow = null;     // a mascot it stays with, if any
+        this._seconds = 0;
+        this._cues = [];
+
+        this.connect('repaint', area => {
+            const cr = area.get_context();
+            const [width, height] = area.get_surface_size();
+            paint(cr, width, height, this._seconds);
+            cr.$dispose();
+        });
+
+        this._timeline = new Clutter.Timeline({actor: this, duration: seconds * 1000});
+        this._timeline.connect('new-frame', (_timeline, ms) => {
+            this._seconds = ms / 1000;
+            this._runCues();
+            this.queue_repaint();
+        });
+        this._timeline.connect('completed', () => this.destroy());
+        this.connect('destroy', () => {
+            this._timeline.stop();
+            // Nothing that was to happen is forgotten.
+            this._seconds = Infinity;
+            this._runCues();
+        });
+    }
+
+    // Do something when the picture has played for this many seconds.
+    cue(seconds, action) {
+        this._cues.push({seconds, action});
+    }
+
+    _runCues() {
+        const due = this._cues.filter(cue => cue.seconds <= this._seconds);
+        this._cues = this._cues.filter(cue => cue.seconds > this._seconds);
+        due.forEach(cue => cue.action());
+    }
+
+    play() {
+        this._timeline.start();
+    }
+});
+
 const Mascot = GObject.registerClass(
 class Mascot extends St.Button {
     _init(key, design, scale) {
@@ -237,8 +320,18 @@ class Mascot extends St.Button {
         this.speed = WALK_SPEED;
         this.direction = 1;
         this.cwd = '';
+        this.quiet = false;     // true: it turns up without a show
+        this.showBlood = true;  // false: its blood stains are not painted
+        this.attack = null;     // {direction, timeline} while it strikes another
+        this.lunge = 0;         // how far it leans out of its place for that
+        this.burst = false;     // true once it has burst
 
+        this.unseen = false;    // true while a picture shows it coming instead
+        this._landedAt = null;  // the tick it was whole, if it hops for that
         this._animStart = 0;
+        this._lastTick = 0;
+        this._time = 0;         // counts up, for what moves by itself
+        this._spin = 0;         // the same, but faster while Claude works
         this._blinkAt = 20 + Math.floor(Math.random() * 30);
         this._pose = {frame: 'stand', lift: 0, eyesClosed: false, look: 0, twinkle: false};
         this._poseKey = '';
@@ -253,7 +346,7 @@ class Mascot extends St.Button {
             const box = (this.active ? BOX_ACTIVE : 0) + (this.hover ? BOX_HOVER : 0);
             if (box > 0)
                 paintBox(cr, width, height, width / this._size.width, box);
-            drawSprite(cr, width, height, this._pose, MASCOT_COLORS, this.design);
+            drawSprite(cr, width, height, this._pose, MASCOT_COLORS, this.shown);
             cr.$dispose();
         });
         this.connect('notify::hover', () => this._canvas.queue_repaint());
@@ -301,6 +394,54 @@ class Mascot extends St.Button {
         this._canvas.queue_repaint();
     }
 
+    // What it looks like right now: its design, without the blood if that
+    // is switched off.
+    get shown() {
+        return this.showBlood ? this.design : {...this.design, blood: null, kills: 0};
+    }
+
+    // Blood from a mascot that burst next to it. `side`: -1 it came from the
+    // left, 1 from the right.
+    splash(side) {
+        addBlood(this.design, side);
+        this._canvas.queue_repaint();
+    }
+
+    wash() {
+        delete this.design.blood;
+        delete this.design.kills;
+        this._poseKey = '';
+        this._canvas.queue_repaint();
+    }
+
+    get bloody() {
+        return this.showBlood && this.design.blood?.length > 0;
+    }
+
+    setShowBlood(show) {
+        if (this.showBlood === show)
+            return;
+        this.showBlood = show;
+        this._canvas.queue_repaint();
+    }
+
+    // How it stands right now.
+    get pose() {
+        return this._pose;
+    }
+
+    // Stand like this from now on (for a mascot that no longer moves).
+    freeze(pose) {
+        this._pose = {...this._pose, ...pose};
+        this._poseKey = '';
+        this._canvas.queue_repaint();
+    }
+
+    // Still on its way in? Then it cannot strike anyone yet, and stays clean.
+    get arriving() {
+        return this.unseen || this._landedAt !== null;
+    }
+
     // Restart the animation of the current state from its first picture.
     restartAnimation(tick) {
         this._animStart = tick;
@@ -310,9 +451,13 @@ class Mascot extends St.Button {
     // Called on every animation tick; repaints only if the picture changed.
     advance(tick) {
         const n = Math.max(0, tick - this._animStart);
-        const pose = {frame: 'stand', lift: 0, eyesClosed: false, look: 0, twinkle: false};
+        let pose = {frame: 'stand', lift: 0, eyesClosed: false, look: 0, twinkle: false};
 
-        if (this.walking) {
+        if (this.attack) {
+            pose.frame = 'armsUp';
+            pose.lift = 2;
+            pose.look = this.attack.direction;
+        } else if (this.walking) {
             pose.frame = n % 2 ? 'walkB' : 'walkA';
             pose.lift = n % 2 ? 1 : 0;
             pose.look = this.direction;
@@ -325,13 +470,39 @@ class Mascot extends St.Button {
             pose.frame = pose.lift > 0 ? 'armsUp' : 'stand';
         } else if (this.status === 'done') {
             pose.lift = n < HOP_ONCE.length ? HOP_ONCE[n] : 0;
+        } else if (!this.unseen && n >= LIE_DOWN_AFTER) {
+            // Nothing asked yet: it lies on the floor.
+            pose.frame = 'loaf';
         }
 
         if (tick >= this._blinkAt + 2)
             this._blinkAt = tick + 25 + Math.floor(Math.random() * 40);
         pose.eyesClosed = tick >= this._blinkAt;
 
-        const key = `${pose.frame}/${pose.lift}/${pose.eyesClosed}/${pose.look}/${pose.twinkle}`;
+        // What moves by itself all the time: a magic orb, dripping blood.
+        const working = this.status === 'working';
+        const steps = Math.max(0, tick - this._lastTick);
+        this._lastTick = tick;
+        this._time += steps;
+        this._spin += steps * (working ? 2.4 : 1);
+        if (animated(this.shown)) {
+            pose.time = this._time;
+            pose.spin = this._spin;
+            pose.busy = working;
+        }
+
+        // A new mascot that has just grown from a dot: it opens its eyes
+        // and hops.
+        if (this._landedAt !== null) {
+            const landing = landingPose(tick - this._landedAt);
+            if (landing)
+                pose = {...pose, ...landing};
+            else
+                this._landedAt = null;
+        }
+
+        const key = `${pose.frame}/${pose.lift}/${pose.eyesClosed}/${pose.look}/` +
+            `${pose.twinkle}/${pose.time}/${pose.busy}`;
         if (key !== this._poseKey) {
             this._pose = pose;
             this._poseKey = key;
@@ -339,10 +510,11 @@ class Mascot extends St.Button {
         }
     }
 
+    // Three ways to turn up. The plain one: pop up.
     appear() {
         this.set_scale(0.2, 0.2);
+        this._fadeIn(0, 140);
         this.ease({
-            opacity: 255,
             scale_x: 1,
             scale_y: 1,
             duration: 280,
@@ -350,6 +522,52 @@ class Mascot extends St.Button {
         });
     }
 
+    // Become visible. (Not together with the growing: that goes a little
+    // too far and comes back, which the fading must not do.)
+    _fadeIn(delay, duration) {
+        this.ease({
+            opacity: 255,
+            delay,
+            duration,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+    }
+
+    // The two other ways are pictures of their own (see _spawn): a portal
+    // it comes out of, or an orange dot that grows into it. That picture
+    // shows the mascot until it is whole; the mascot itself waits unseen in
+    // its place.
+    waitUnseen() {
+        this.unseen = true;
+    }
+
+    // It is whole: from now on it is there itself. `hop`: it opens its eyes
+    // and gives a small hop.
+    arrive(tick, hop) {
+        this.unseen = false;
+        if (this._gone)
+            return;
+        this.opacity = 255;
+        if (hop)
+            this._landedAt = tick;
+        this.restartAnimation(tick);
+    }
+
+    // Swell up, then do `then` (burst).
+    swell(then) {
+        this.ease({
+            scale_x: 1.3,
+            scale_y: 1.3,
+            duration: SWELL_MS,
+            mode: Clutter.AnimationMode.EASE_IN_QUAD,
+            onStopped: () => {
+                if (!this._gone)
+                    then();
+            },
+        });
+    }
+
+    // The plain way to go: shrink away.
     leave() {
         this.reactive = false;
         this.ease({
@@ -370,8 +588,11 @@ export default class ClaudeMascotsExtension extends Extension {
     enable() {
         this._sessions = new Map(); // session id -> what its note says
         this._mascots = new Map();  // mascot key -> Mascot
-        this._home = [];            // mascots waiting at the left, leftmost first
+        this._home = [];            // mascots working at the left, leftmost first
         this._corner = [];          // mascots in the corner, nearest the tray first
+        this._dying = new Set();    // mascots about to burst: still in their place
+        this._effects = new Set();  // portals and bursts that are playing
+        this._enabled = true;
         this._signals = [];
         this._tick = 0;
         this._layerX = 0;
@@ -390,6 +611,21 @@ export default class ClaudeMascotsExtension extends Extension {
         } catch (e) {
             console.warn(`claude-mascots: no settings, please run install.sh: ${e}`);
             this._settings = null;
+        }
+        if (this._settings) {
+            // A folder has a new look: the mascots that are there change.
+            this._connect(this._settings, 'changed::folder-looks', () => {
+                for (const mascot of this._mascots.values()) {
+                    const look = this._lookForFolder(mascot.cwd);
+                    if (look)
+                        this._setLook(mascot, look);
+                }
+            });
+            // Bursting switched off: the blood is gone too.
+            this._connect(this._settings, 'changed::explode', () => {
+                for (const mascot of this._mascots.values())
+                    mascot.setShowBlood(this._bloodShown());
+            });
         }
 
         this._homeSlot = new St.Widget({width: 0});
@@ -416,7 +652,7 @@ export default class ClaudeMascotsExtension extends Extension {
             this._applyPositions();
         });
 
-        // The mascots wait at the end of the left side of the bar. If
+        // The mascots work at the end of the left side of the bar. If
         // something else joins the left side (the clock, while music plays),
         // move the spacer behind it again.
         this._connect(panel._leftBox, 'child-added', () => {
@@ -454,11 +690,16 @@ export default class ClaudeMascotsExtension extends Extension {
                 return GLib.SOURCE_CONTINUE;
             });
 
+        // The mascots of the Claudes that are already there just pop up.
+        // The show is for those that come later.
+        this._starting = true;
         this._scan();
+        this._starting = false;
     }
 
     disable() {
-        for (const id of ['_housekeepingId', '_tickId', '_scanId', '_layoutId']) {
+        this._enabled = false;
+        for (const id of ['_housekeepingId', '_tickId', '_scanId', '_lateScanId', '_layoutId']) {
             if (this[id])
                 GLib.source_remove(this[id]);
             this[id] = 0;
@@ -479,9 +720,11 @@ export default class ClaudeMascotsExtension extends Extension {
         this._closeMenu();
         this._settings = null;
 
-        for (const mascot of this._mascots.values())
-            mascot.destroy();
+        for (const actor of [...this._mascots.values(), ...this._dying, ...this._effects])
+            actor.destroy();
         this._mascots = null;
+        this._dying = null;
+        this._effects = null;
         this._sessions = null;
         this._home = null;
         this._corner = null;
@@ -554,7 +797,7 @@ export default class ClaudeMascotsExtension extends Extension {
 
         // One Claude program runs one session at a time. If two notes name
         // the same program, the older note is of a session that the program
-        // has left behind: skip it.
+        // has left behind (/clear, /resume): throw it away.
         const newest = new Map();
         for (const note of notes) {
             const pid = Number(note.pid) || 0;
@@ -564,7 +807,13 @@ export default class ClaudeMascotsExtension extends Extension {
         }
         notes = notes.filter(note => {
             const pid = Number(note.pid) || 0;
-            return pid <= 0 || newest.get(pid) === note;
+            if (pid <= 0 || newest.get(pid) === note)
+                return true;
+            try {
+                this._dir.get_child(`${note.session_id}.json`).delete(null);
+            } catch {
+            }
+            return false;
         });
 
         const seen = new Set();
@@ -622,6 +871,7 @@ export default class ClaudeMascotsExtension extends Extension {
         session.status = note.status;
         session.cwd = typeof note.cwd === 'string' ? note.cwd : '';
         session.color = note.color;
+        session.pid = Number(note.pid) || 0;
         // A chat that Claude Code runs in the background (its "agent view"),
         // not a Claude that was started by hand in a terminal.
         session.background = note.kind === 'bg';
@@ -637,6 +887,9 @@ export default class ClaudeMascotsExtension extends Extension {
         if (justHappened && (note.event === 'UserPromptSubmit' ||
             (note.event === 'SessionStart' && !session.background)))
             this._rememberWindow(session);
+        // /clear makes a clean start, for the mascot too (see _updateMascot).
+        if (justHappened && note.event === 'SessionStart' && note.source === 'clear')
+            session.cleared = true;
         session.lastStamp = stamp;
         session.stamp = stamp;
     }
@@ -696,32 +949,51 @@ export default class ClaudeMascotsExtension extends Extension {
         }
 
         // A mascot whose sessions have all moved on moves with them, so it
-        // keeps its prop (for example when its window becomes known).
+        // keeps its prop (for example when its window becomes known). The
+        // same goes for a Claude program that has begun a new chat (/clear).
         for (const [key, sessions] of groups) {
             if (this._mascots.has(key))
                 continue;
+            const pids = sessions.map(s => s.pid).filter(pid => pid > 0);
             const old = sessions.map(s => s.key)
-                .find(k => k && this._mascots.has(k) && !groups.has(k));
+                .find(k => k && this._mascots.has(k) && !groups.has(k)) ??
+                [...this._mascots.keys()].find(k => !groups.has(k) &&
+                    this._mascots.get(k).sessions.some(s => pids.includes(s.pid)));
             if (old)
                 this._renameMascot(old, key);
         }
 
+        const leaving = [];
         for (const key of [...this._mascots.keys()]) {
             if (!groups.has(key))
-                this._removeMascot(key);
+                leaving.push(this._takeOut(key));
         }
         for (const [key, sessions] of groups) {
             sessions.forEach(s => (s.key = key));
             this._updateMascot(key, sessions);
         }
+        // Last, so that those who stay know what they are doing.
+        for (const mascot of leaving)
+            this._sendOff(mascot);
+        for (const session of this._sessions.values())
+            session.cleared = false;
     }
 
     _updateMascot(key, sessions) {
         let mascot = this._mascots.get(key);
         const isNew = !mascot;
 
+        // The session that speaks for all of them: the most urgent one, and
+        // of several equally urgent ones the latest.
+        const lead = sessions.reduce((a, b) => {
+            const more = URGENCY.indexOf(b.status) - URGENCY.indexOf(a.status);
+            return more > 0 || (more === 0 && b.stamp > a.stamp) ? b : a;
+        });
+
         if (isNew) {
-            mascot = new Mascot(key, this._chooseDesign(key), this._scale);
+            mascot = new Mascot(key, this._chooseDesign(key, lead.cwd), this._scale);
+            mascot.quiet = this._starting;
+            mascot.showBlood = this._bloodShown();
             mascot.connect('clicked', (_mascot, button) => {
                 if (button === Clutter.BUTTON_SECONDARY)
                     this._openMenu(mascot);
@@ -739,14 +1011,10 @@ export default class ClaudeMascotsExtension extends Extension {
             this._startTicking();
         }
 
-        // The session that speaks for all of them: the most urgent one, and
-        // of several equally urgent ones the latest.
-        const lead = sessions.reduce((a, b) => {
-            const more = URGENCY.indexOf(b.status) - URGENCY.indexOf(a.status);
-            return more > 0 || (more === 0 && b.stamp > a.stamp) ? b : a;
-        });
-
         mascot.sessions = sessions;
+        // One of its chats was cleared with /clear: the blood comes off.
+        if (sessions.some(s => s.cleared))
+            mascot.wash();
         mascot.windowId = key.startsWith('w:') ? Number(key.slice(2)) : 0;
         mascot.cwd = lead.cwd;
         mascot.setAccent(CHAT_COLORS[lead.color] ?? null);
@@ -773,26 +1041,245 @@ export default class ClaudeMascotsExtension extends Extension {
             designs.set(key, design);
     }
 
-    _removeMascot(key) {
+    // Take a mascot off the list. It is still there to see and keeps its
+    // place in the bar, until _sendOff() has dealt with it.
+    _takeOut(key) {
         const mascot = this._mascots.get(key);
-        if (!mascot)
-            return;
         this._mascots.delete(key);
         designs.delete(key);
-        this._home = this._home.filter(m => m !== mascot);
-        this._corner = this._corner.filter(m => m !== mascot);
         if (this._tipMascot === mascot)
             this._hideTip();
         if (this._menu?.sourceActor === mascot)
             this._closeMenu();
         mascot.walking = false;
-        mascot.leave();
-        this._updateSlots();
-        this._queueLayout();
+        mascot.reactive = false;
+        // If it was about to strike another one, that happens right now.
+        mascot.attack?.timeline.stop();
+        for (const effect of [...this._effects]) {
+            if (effect.follow === mascot)
+                effect.destroy();
+        }
         if (this._mascots.size === 0 && this._tickId) {
             GLib.source_remove(this._tickId);
             this._tickId = 0;
         }
+        return mascot;
+    }
+
+    // The place of a mascot that is gone: the others move up.
+    _freePlace(mascot) {
+        this._home = this._home.filter(m => m !== mascot);
+        this._corner = this._corner.filter(m => m !== mascot);
+        this._updateSlots();
+        this._queueLayout();
+    }
+
+    // ---- coming and going -----------------------------------------------
+
+    // Is the show for a closed window switched on?
+    _bursts() {
+        return this._bloodShown() && St.Settings.get().enable_animations;
+    }
+
+    _bloodShown() {
+        return this._settings?.get_boolean('explode') ?? false;
+    }
+
+    // A new mascot turns up at its place.
+    _spawn(mascot) {
+        let style = 'pop';
+        if (!mascot.quiet && this._settings && St.Settings.get().enable_animations) {
+            style = this._settings.get_string('spawn-animation');
+            if (style === 'random')
+                style = SPAWN_STYLES[Math.floor(Math.random() * SPAWN_STYLES.length)];
+        }
+
+        if (style !== 'dot' && style !== 'portal') {
+            mascot.appear();
+            return;
+        }
+
+        // A picture shows it coming, wound up like in a whirl, until it is
+        // whole. Then the mascot is there itself.
+        const px = this._scale;
+        const room = SPAWN_ROOM * px;
+        const top = this._ground() - mascot.pixelHeight;
+        const whole = style === 'dot' ? DOT.seconds : PORTAL.stepOutAt + PORTAL.stepOutFor;
+        let paint;
+        if (style === 'dot') {
+            // One orange dot that whirls and grows into the mascot.
+            paint = (cr, t) => drawDot(cr, spriteGrid(UNBORN, MASCOT_COLORS, mascot.shown),
+                MASCOT_COLORS.body, room, top, px, t);
+        } else {
+            // It comes out of the portal that opens behind its place.
+            paint = (cr, t) => {
+                if (t >= PORTAL.stepOutAt) {
+                    drawEmerging(cr, spriteGrid(mascot.pose, MASCOT_COLORS, mascot.shown),
+                        room, top, px, (t - PORTAL.stepOutAt) / PORTAL.stepOutFor);
+                }
+            };
+        }
+
+        const middle = top + (BODY.top + BODY.height / 2) * px;
+        const coming = this._addEffect(
+            style === 'dot' ? DOT.seconds : PORTAL.seconds, BODY.width * px + 2 * room,
+            (cr, width, _height, t) => {
+                if (style === 'portal')
+                    drawPortal(cr, width / 2, middle, px, t);
+                if (mascot.unseen)
+                    paint(cr, t);
+            }, mascot);
+        coming.follow = mascot;
+        coming.cue(whole, () => mascot.arrive(this._tick, style === 'dot'));
+        mascot.waitUnseen();
+        this._applyPositions();
+        coming.play();
+    }
+
+    // Put a picture among the mascots (behind the mascot `below`, or in
+    // front of all of them). It covers the bar from top to bottom.
+    _addEffect(seconds, width, paint, below = null) {
+        const effect = new Effect(seconds, paint);
+        effect.set_size(width, this._layer.height);
+        if (below)
+            this._layer.insert_child_below(effect, below);
+        else
+            this._layer.add_child(effect);
+        this._effects.add(effect);
+        effect.connect('destroy', () => this._effects?.delete(effect));
+        return effect;
+    }
+
+    // Say goodbye to a mascot that _takeOut() took off the list.
+    _sendOff(mascot) {
+        // Its chats are still there and have only joined another mascot, or
+        // it was never seen, or the show is switched off: it slips away.
+        const closed = !mascot.sessions.some(s => this._sessions.has(s.id));
+        if (!closed || mascot.absX === null || !this._bursts()) {
+            this._freePlace(mascot);
+            mascot.leave();
+            return;
+        }
+
+        // Its window was closed. The mascot next to it strikes it, and it
+        // bursts. With nobody near, it swells up and bursts by itself.
+        this._dying.add(mascot);
+        const striker = this._findStriker(mascot);
+        if (striker)
+            this._strike(striker, mascot);
+        else
+            mascot.swell(() => this._burst(mascot));
+    }
+
+    // How far apart two mascots stand (edge to edge).
+    _gap(a, b) {
+        return a.absX < b.absX
+            ? b.absX - (a.absX + a.pixelWidth)
+            : a.absX - (b.absX + b.pixelWidth);
+    }
+
+    // The nearest mascot that stands next to `victim` and has time.
+    _findStriker(victim) {
+        let striker = null;
+        let nearest = NEIGHBOUR_REACH * this._scale;
+        for (const mascot of this._mascots.values()) {
+            if (mascot.absX === null || mascot.walking || mascot.attack || mascot.arriving)
+                continue;
+            const gap = this._gap(mascot, victim);
+            if (gap <= nearest) {
+                striker = mascot;
+                nearest = gap;
+            }
+        }
+        return striker;
+    }
+
+    // `striker` leans back, lunges at `victim` and comes back. The victim
+    // bursts when it is hit.
+    _strike(striker, victim) {
+        const px = this._scale;
+        const direction = victim.absX > striker.absX ? 1 : -1;
+        const reach = Math.max(0, this._gap(striker, victim)) + STRIKE_DEPTH * px;
+        const back = STRIKE_BACK * px;
+
+        let hit = false;
+        const land = () => {
+            if (hit)
+                return;
+            hit = true;
+            this._burst(victim);
+        };
+
+        const timeline = new Clutter.Timeline({actor: striker, duration: STRIKE_MS});
+        timeline.connect('new-frame', (_timeline, ms) => {
+            const p = ms / STRIKE_MS;
+            let offset;
+            if (p < 0.4) {
+                offset = -back * Math.sin(p / 0.4 * Math.PI / 2);
+            } else if (p < 0.58) {
+                offset = -back + (reach + back) * ((p - 0.4) / 0.18) ** 2;
+            } else {
+                land();
+                offset = reach * (1 - (p - 0.58) / 0.42) ** 2;
+            }
+            striker.lunge = direction * offset;
+            this._applyPositions();
+        });
+        // At the end, and also if it is cut short.
+        timeline.connect('stopped', () => {
+            if (!this._enabled)
+                return;
+            land();
+            striker.attack = null;
+            striker.lunge = 0;
+            if (!striker._gone) {
+                striker.restartAnimation(this._tick);
+                this._applyPositions();
+            }
+        });
+
+        striker.attack = {direction, timeline};
+        striker.restartAnimation(this._tick);
+        victim.freeze({frame: 'armsUp', look: -direction, eyesClosed: false});
+        timeline.start();
+    }
+
+    // The mascot bursts. Everyone next to it gets blood on it.
+    _burst(victim) {
+        if (!this._enabled || victim.burst || victim._gone)
+            return;
+        victim.burst = true;
+        victim.remove_all_transitions();
+        victim.opacity = 0;
+        this._playSound('sound-burst');
+
+        const px = this._scale;
+        const room = (BURST.reach + 8) * px;    // to each side of the body
+        const top = this._ground() - victim.pixelHeight;
+        const burst = makeBurst(victim.pose, MASCOT_COLORS);
+        const effect = this._addEffect(BURST.seconds, BODY.width * px + 2 * room,
+            (cr, _width, _height, t) => drawBurst(cr, burst, room, top, px, t));
+        effect.absX = victim.absX + BODY.width * px / 2;
+
+        for (const mascot of this._mascots.values()) {
+            // (One that is still on its way in is not there yet.)
+            if (mascot.absX === null || mascot.arriving ||
+                this._gap(mascot, victim) > NEIGHBOUR_REACH * px)
+                continue;
+            mascot.splash(mascot.absX < victim.absX ? 1 : -1);
+        }
+
+        // When the mess has landed, the others move up.
+        effect.cue(BURST.landed, () => {
+            if (!this._enabled)
+                return;
+            this._dying.delete(victim);
+            this._freePlace(victim);
+            if (!victim._gone)
+                victim.destroy();
+        });
+        this._applyPositions();
+        effect.play();
     }
 
     // ---- looks ----------------------------------------------------------
@@ -804,14 +1291,47 @@ export default class ClaudeMascotsExtension extends Extension {
         return Object.keys(PROPS).filter(name => isOwned(name, unlocked));
     }
 
-    // Pick the prop for a new mascot. It prefers a prop that no other mascot
-    // in the bar has right now, so they all look different.
-    _chooseDesign(key) {
+    // The folders that have a look of their own: {path: name of the look}.
+    _folderLooks() {
+        return this._settings?.get_value('folder-looks').deepUnpack() ?? {};
+    }
+
+    // The look that is kept for this folder, or null.
+    _lookForFolder(folder) {
+        const look = folder ? this._folderLooks()[folder] : null;
+        return look && PROPS[look] ? look : null;
+    }
+
+    // Keep `look` for this folder from now on (null: no longer).
+    _keepLook(folder, look) {
+        const looks = this._folderLooks();
+        if (look)
+            looks[folder] = look;
+        else
+            delete looks[folder];
+        this._settings.set_value('folder-looks', new GLib.Variant('a{ss}', looks));
+    }
+
+    // Pick the prop for a new mascot. A Claude in a folder with a look of
+    // its own wears that. Any other gets one of the looks that are kept for
+    // no folder, and of these one that no other mascot in the bar has right
+    // now, so they all look different.
+    _chooseDesign(key, folder) {
         let design = designs.get(key);
         if (design)
             return design;
 
-        const names = this._ownedLooks();
+        const kept = this._lookForFolder(folder);
+        if (kept) {
+            design = {prop: kept, accent: null};
+            designs.set(key, design);
+            return design;
+        }
+
+        const taken = Object.values(this._folderLooks());
+        let names = this._ownedLooks();
+        if (names.some(name => !taken.includes(name)))
+            names = names.filter(name => !taken.includes(name));
         const inUse = [...this._mascots.values()].map(m => m.design.prop);
         const count = name => inUse.filter(used => used === name).length;
         const fewest = Math.min(...names.map(count));
@@ -864,7 +1384,7 @@ export default class ClaudeMascotsExtension extends Extension {
     }
 
     // The spacer is always the last thing on the left side of the bar, so
-    // the mascots wait there whether the clock is in the middle or has moved
+    // the mascots work there whether the clock is in the middle or has moved
     // to the left.
     _placeHomeSlot() {
         const box = Main.panel._leftBox;
@@ -942,7 +1462,7 @@ export default class ClaudeMascotsExtension extends Extension {
         for (const mascot of this._mascots.values()) {
             if (mascot.absX === null) {
                 mascot.absX = mascot.targetX;
-                mascot.appear();
+                this._spawn(mascot);
                 continue;
             }
             const distance = Math.abs(mascot.targetX - mascot.absX);
@@ -1000,16 +1520,33 @@ export default class ClaudeMascotsExtension extends Extension {
             this._walkLoop.stop();
     }
 
-    // Shift every mascot from the layer to its spot on the screen.
+    // Where the bottom edge of every mascot is, measured from the top of
+    // the bar.
+    _ground() {
+        return Math.round((this._layer.height + ICON_SIZE * this._scale) / 2);
+    }
+
+    // Shift every mascot from the layer to its spot on the screen, and the
+    // portals and bursts as well.
     _applyPositions() {
         if (!this._mascots)
             return;
-        const bottom = Math.round((this._layer.height + ICON_SIZE * this._scale) / 2);
-        for (const mascot of this._mascots.values()) {
-            if (mascot.absX === null)
-                continue;
-            mascot.translation_x = Math.round(mascot.absX - this._layerX);
-            mascot.translation_y = bottom - mascot.pixelHeight;
+        const bottom = this._ground();
+        for (const mascots of [this._mascots.values(), this._dying]) {
+            for (const mascot of mascots) {
+                if (mascot.absX === null)
+                    continue;
+                mascot.translation_x =
+                    Math.round(mascot.absX + mascot.lunge - this._layerX);
+                mascot.translation_y = bottom - mascot.pixelHeight;
+            }
+        }
+        for (const effect of this._effects) {
+            // A portal stays behind its mascot.
+            if (effect.follow?.absX != null)
+                effect.absX = effect.follow.absX + BODY.width * this._scale / 2;
+            effect.translation_x =
+                Math.round(effect.absX - effect.width / 2 - this._layerX);
         }
     }
 
@@ -1030,12 +1567,19 @@ export default class ClaudeMascotsExtension extends Extension {
     // is the chat that made the mascot change.
     _playSoundFor(session) {
         const key = SOUND_FOR[session.status];
-        if (!key || !this._settings?.get_boolean('sounds-enabled'))
+        if (!key)
             return;
         // Old news stays silent: what happened before the mascots came
         // (back), for example during the lock screen, or a while ago.
         if (session.stamp < this._enabledAt ||
             Date.now() - session.stamp > SOUND_MAX_AGE_MS)
+            return;
+        this._playSound(key);
+    }
+
+    // The sound of the setting `key`, if sounds are on.
+    _playSound(key) {
+        if (!this._settings?.get_boolean('sounds-enabled'))
             return;
         playSound(this._settings.get_string(key),
             this._settings.get_int('sound-volume'));
@@ -1070,7 +1614,7 @@ export default class ClaudeMascotsExtension extends Extension {
             item.insert_child_at_index(lookPicture(name), 1);
             item.setOrnament(name === mascot.design.prop
                 ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
-            item.connect('activate', () => this._setLook(mascot, name));
+            item.connect('activate', () => this._chooseLook(mascot, name));
             looks.menu.addMenuItem(item);
         }
         const more = new PopupMenu.PopupMenuItem('Unlock more looks…');
@@ -1078,6 +1622,24 @@ export default class ClaudeMascotsExtension extends Extension {
         more.connect('activate', () => this._openSettings('looks'));
         looks.menu.addMenuItem(more);
         menu.addMenuItem(looks);
+
+        // Its folder can keep this look: every Claude that starts there
+        // wears it then, and no other mascot does.
+        const folder = mascot.cwd;
+        if (folder) {
+            const keep = new PopupMenu.PopupSwitchMenuItem(
+                `Keep this look for “${this._folderName(folder)}”`,
+                this._lookForFolder(folder) === mascot.design.prop);
+            keep.connect('toggled', (_item, on) => {
+                if (this._settings)
+                    this._keepLook(folder, on ? mascot.design.prop : null);
+            });
+            menu.addMenuItem(keep);
+        }
+
+        // Blood from the mascots that burst next to it.
+        if (mascot.bloody)
+            menu.addAction('Wash off the blood', () => mascot.wash());
 
         const sounds = new PopupMenu.PopupSwitchMenuItem('Sounds',
             this._settings.get_boolean('sounds-enabled'));
@@ -1106,6 +1668,14 @@ export default class ClaudeMascotsExtension extends Extension {
         this._menu = null;
         Main.panel.menuManager.removeMenu(menu);
         menu.destroy();
+    }
+
+    // A look was chosen in the menu. If the folder of this mascot keeps a
+    // look, it keeps the new one from now on.
+    _chooseLook(mascot, name) {
+        this._setLook(mascot, name);
+        if (this._settings && this._lookForFolder(mascot.cwd))
+            this._keepLook(mascot.cwd, name);
     }
 
     _setLook(mascot, name) {
@@ -1151,9 +1721,12 @@ export default class ClaudeMascotsExtension extends Extension {
     _forgetWindow(id) {
         if (!id || !this._sessions)
             return;
+        let hadClaude = false;
         for (const [sessionId, windowId] of windowIds) {
-            if (windowId === id)
+            if (windowId === id) {
                 windowIds.delete(sessionId);
+                hadClaude = true;
+            }
         }
         if (lastWindow.background === id)
             lastWindow.background = 0;
@@ -1161,6 +1734,17 @@ export default class ClaudeMascotsExtension extends Extension {
             lastWindow.any = 0;
         this._regroup();
         this._markActive();
+
+        // Its Claudes need a moment to end. Look again shortly, so their
+        // mascots do not stand around until the next housekeeping.
+        if (hadClaude && !this._lateScanId) {
+            this._lateScanId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+                RESCAN_AFTER_CLOSE_MS, () => {
+                    this._lateScanId = 0;
+                    this._scan();
+                    return GLib.SOURCE_REMOVE;
+                });
+        }
     }
 
     _findWindow(mascot) {
@@ -1220,12 +1804,15 @@ export default class ClaudeMascotsExtension extends Extension {
             return `${chats.length} chats · ${parts.join(', ')}`;
         }
 
-        let folder = 'Claude';
-        if (mascot.cwd === GLib.get_home_dir())
-            folder = 'Home';
-        else if (mascot.cwd)
-            folder = GLib.path_get_basename(mascot.cwd);
+        const folder = this._folderName(mascot.cwd);
         return `${folder} · ${STATUS_TEXT[mascot.status] ?? mascot.status}`;
+    }
+
+    // What a folder is called in the label and in the menu.
+    _folderName(folder) {
+        if (!folder)
+            return 'Claude';
+        return folder === GLib.get_home_dir() ? 'Home' : GLib.path_get_basename(folder);
     }
 
     _showTip(mascot, text = null) {

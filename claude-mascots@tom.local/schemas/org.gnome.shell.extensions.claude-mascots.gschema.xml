@@ -8,7 +8,7 @@
 
     <key name="sounds-enabled" type="b">
       <default>false</default>
-      <summary>Play a sound when Claude is finished or needs you</summary>
+      <summary>Play a sound when Claude is finished or needs you, and when a mascot bursts</summary>
     </key>
 
     <key name="sound-done" type="s">
@@ -19,6 +19,11 @@
     <key name="sound-waiting" type="s">
       <default>'/usr/share/sounds/freedesktop/stereo/bell.oga'</default>
       <summary>Sound file for "Claude needs you" (empty: no sound)</summary>
+    </key>
+
+    <key name="sound-burst" type="s">
+      <default>'explosion.oga'</default>
+      <summary>Sound file for "a mascot bursts" (empty: no sound; a name without a folder: one of the sounds in the extension's folder "sounds")</summary>
     </key>
 
     <key name="sound-volume" type="i">
@@ -36,6 +41,27 @@
       <range min="0"/>
       <default>0</default>
       <summary>How many coins were spent on looks</summary>
+    </key>
+
+    <key name="folder-looks" type="a{ss}">
+      <default>{}</default>
+      <summary>Folders whose Claudes always wear the same look (path of the folder, name of the look)</summary>
+    </key>
+
+    <key name="spawn-animation" type="s">
+      <choices>
+        <choice value="random"/>
+        <choice value="portal"/>
+        <choice value="dot"/>
+        <choice value="pop"/>
+      </choices>
+      <default>'random'</default>
+      <summary>How a new mascot turns up: out of a portal, from an orange dot, one of the two by chance, or it just pops up</summary>
+    </key>
+
+    <key name="explode" type="b">
+      <default>true</default>
+      <summary>A mascot bursts when its window is closed, and its neighbours get blood on them</summary>
     </key>
 
     <key name="prefs-page" type="s">

@@ -36,6 +36,16 @@ export function coinsLeft(settings) {
     return Math.max(0, coinsEarned() - spent);
 }
 
+/* The sounds that come with this extension, in its folder "sounds" (made by
+ * dev/make-burst-sound.sh). The settings keep only their file name, without
+ * a folder, so they are found wherever the extension is installed. */
+const OWN_SOUNDS = [
+    ['Explosion', 'explosion.oga'],
+];
+
+// The folder this file is in: the folder of the extension.
+const HERE = GLib.path_get_dirname(Gio.File.new_for_uri(import.meta.url).get_path());
+
 /* The sounds to choose from: the short ones that come with Ubuntu and GNOME.
  * Only those that are on this computer are offered. */
 const SOUNDS = [
@@ -57,9 +67,20 @@ const SOUNDS = [
     ['GNOME: hum', 'gnome/default/alerts/hum.ogg'],
 ];
 
-// [{name, path}] of the sounds that exist here.
+// The file of a sound as the settings keep it: a full path, or the name of
+// one of the extension's own sounds.
+export function soundFile(sound) {
+    if (!sound || GLib.path_is_absolute(sound))
+        return sound;
+    return GLib.build_filenamev([HERE, 'sounds', sound]);
+}
+
+// [{name, path}] of the sounds that exist here. `path` is what the settings
+// keep (see soundFile()).
 export function soundChoices() {
-    const choices = [];
+    const choices = OWN_SOUNDS
+        .filter(([, file]) => GLib.file_test(soundFile(file), GLib.FileTest.IS_REGULAR))
+        .map(([name, path]) => ({name, path}));
     for (const [name, file] of SOUNDS) {
         for (const dir of GLib.get_system_data_dirs()) {
             const path = GLib.build_filenamev([dir, 'sounds', file]);
@@ -84,8 +105,10 @@ export function playCommand(path, volume = 100) {
     return players.find(argv => GLib.find_program_in_path(argv[0])) ?? null;
 }
 
-// Play a sound file. Returns false if that was not possible.
-export function playSound(path, volume = 100) {
+// Play a sound, as the settings keep it (see soundFile()). Returns false if
+// that was not possible.
+export function playSound(sound, volume = 100) {
+    const path = soundFile(sound);
     if (!path || !GLib.file_test(path, GLib.FileTest.IS_REGULAR))
         return false;
     const argv = playCommand(path, volume);

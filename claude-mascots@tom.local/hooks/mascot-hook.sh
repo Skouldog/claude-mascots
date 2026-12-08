@@ -9,8 +9,8 @@
 # ~/.cache/claude-mascots/. The GNOME extension watches that folder.
 #
 # The four states:
-#   idle     session is open, nothing asked yet     -> mascot stands by the clock
-#   working  Claude is working                      -> mascot types by the clock
+#   idle     session is open, nothing asked yet     -> mascot lies in the corner
+#   working  Claude is working                      -> mascot types at the left
 #   done     Claude has finished                    -> mascot waits in the corner
 #   waiting  Claude needs an answer or a permission -> mascot hops in the corner
 #
@@ -33,8 +33,8 @@ mkdir -p "$dir" 2>/dev/null || exit 0
 # For looking at what Claude sends: create the file ".debug" in that folder.
 [ -e "$dir/.debug" ] && printf '%s\n' "$input" >> "$dir/.debug.log"
 
-sid='' event='' cwd='' source='' ntype='' tool='' agent='' transcript=''
-eval "$(printf '%s' "$input" | jq -r '@sh "sid=\(.session_id // "") event=\(.hook_event_name // "") cwd=\(.cwd // "") source=\(.source // "") ntype=\(.notification_type // "") tool=\(.tool_name // "") agent=\(.agent_id // "") transcript=\(.transcript_path // "")"' 2>/dev/null)" || exit 0
+sid='' event='' cwd='' source='' reason='' ntype='' tool='' agent='' transcript=''
+eval "$(printf '%s' "$input" | jq -r '@sh "sid=\(.session_id // "") event=\(.hook_event_name // "") cwd=\(.cwd // "") source=\(.source // "") reason=\(.reason // "") ntype=\(.notification_type // "") tool=\(.tool_name // "") agent=\(.agent_id // "") transcript=\(.transcript_path // "")"' 2>/dev/null)" || exit 0
 
 # The session id becomes a file name, so accept only harmless characters.
 case "$sid" in
@@ -106,6 +106,13 @@ case "$event" in
         status=done
         ;;
     SessionEnd)
+        # /clear and /resume end the chat, but the same Claude goes on with
+        # another one. Its mascot stays: the note is left for the extension,
+        # which drops it when the note of the next chat is there. (That
+        # note says "source": "clear", and the mascot is washed.)
+        case "$reason" in
+            clear | resume) exit 0 ;;
+        esac
         rm -f "$file"
         exit 0
         ;;
@@ -186,8 +193,8 @@ fi
 
 tmp="$dir/.$sid.$$.tmp"
 jq -cn --arg id "$sid" --arg status "$status" --arg event "$event" \
-    --arg cwd "$cwd" --arg color "$color" --arg kind "$kind" \
+    --arg cwd "$cwd" --arg color "$color" --arg kind "$kind" --arg source "$source" \
     --argjson pid "$pid" --argjson ts "$(date +%s%3N)" \
-    '{session_id: $id, status: $status, event: $event, cwd: $cwd, color: $color, kind: $kind, pid: $pid, ts: $ts}' \
+    '{session_id: $id, status: $status, event: $event, source: $source, cwd: $cwd, color: $color, kind: $kind, pid: $pid, ts: $ts}' \
     > "$tmp" 2>/dev/null && mv -f "$tmp" "$file"
 exit 0

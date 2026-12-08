@@ -3,10 +3,13 @@
 /* The settings window of Claude Mascots. It opens with a right click on a
  * mascot and "Settings", or from the Extensions app.
  *
- * Two pages:
- *   Sounds   on or off, which sound for "finished" and which for "needs
- *            you", and how loud
- *   Looks    your coins, and the looks they unlock
+ * Three pages:
+ *   Sounds       on or off, which sound for "finished", which for "needs
+ *                you" and which for a mascot that bursts, and how loud
+ *   Looks        your coins, the folders that keep a look of their own,
+ *                and the looks the coins unlock
+ *   Animations   how a mascot turns up, and what happens when its window
+ *                is closed
  */
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
@@ -80,6 +83,7 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
 
         window.add(this._soundsPage(settings, window));
         window.add(this._looksPage(settings, window));
+        window.add(this._animationsPage(settings, window));
 
         // The menu of a mascot can ask for a page ("12 coins" opens Looks).
         const showPage = () => {
@@ -107,7 +111,7 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
         });
         const group = new Adw.PreferencesGroup({
             title: 'Sounds',
-            description: 'A sound when a mascot walks to the corner.',
+            description: 'A sound when Claude is finished or needs you, and when a mascot bursts.',
         });
         page.add(group);
 
@@ -119,6 +123,8 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
             'Claude is finished', ''));
         group.add(this._soundRow(settings, window, 'sound-waiting',
             'Claude needs you', 'A question, or a permission'));
+        group.add(this._soundRow(settings, window, 'sound-burst',
+            'A mascot bursts', 'When its window is closed'));
 
         const volume = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5);
         volume.draw_value = false;
@@ -239,13 +245,15 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
         purse.add(purseRow);
         page.add(purse);
 
-        // What the coins can buy comes first, then what you already have.
+        // What the coins can buy, then what you already have.
         const shop = new Adw.PreferencesGroup({title: 'Unlock with coins'});
         const mine = new Adw.PreferencesGroup({
             title: 'Your looks',
             description: 'A new mascot wears one of these. ' +
                 'To choose the look of a mascot, right-click it.',
         });
+        // The few folders with a look of their own come before the long lists.
+        page.add(this._folderLooksGroup(settings, window));
         page.add(shop);
         page.add(mine);
 
@@ -323,6 +331,132 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
         });
 
         return page;
+    }
+
+    // ---- coming and going ----------------------------------------------
+
+    _animationsPage(settings, window) {
+        const page = new Adw.PreferencesPage({
+            name: 'animations',
+            title: 'Animations',
+            icon_name: 'applications-games-symbolic',
+        });
+
+        const coming = new Adw.PreferencesGroup({
+            title: 'A new mascot',
+            description: 'What you see when you start Claude in a window.',
+        });
+        page.add(coming);
+
+        // What the list offers, and what the setting is called for each.
+        const styles = [
+            ['random', 'Portal or dot, by chance'],
+            ['portal', 'Whirls out of a portal'],
+            ['dot', 'Whirls up from an orange dot'],
+            ['pop', 'Just pops up'],
+        ];
+        const style = new Adw.ComboRow({
+            title: 'It turns up like this',
+            model: Gtk.StringList.new(styles.map(([, label]) => label)),
+        });
+        const show = () => {
+            const index = styles.findIndex(([value]) =>
+                value === settings.get_string('spawn-animation'));
+            style.selected = Math.max(0, index);
+        };
+        show();
+        style.connect('notify::selected', () => {
+            const value = styles[style.selected]?.[0];
+            if (value && value !== settings.get_string('spawn-animation'))
+                settings.set_string('spawn-animation', value);
+        });
+        const id = settings.connect('changed::spawn-animation', show);
+        window.connect('close-request', () => {
+            settings.disconnect(id);
+            return false;
+        });
+        coming.add(style);
+
+        const going = new Adw.PreferencesGroup({
+            title: 'A closed window',
+            description: 'To clean a mascot, use /clear in its Claude, or ' +
+                'right-click it and choose “Wash off the blood”.',
+        });
+        page.add(going);
+
+        const explode = new Adw.SwitchRow({
+            title: 'The mascot bursts',
+            subtitle: 'The mascot next to it strikes it, and gets blood on it. ' +
+                'The more windows you close, the bloodier it gets: after five ' +
+                'it is bathed in blood and drips. ' +
+                'Off: it just shrinks away, and the blood is gone.',
+        });
+        settings.bind('explode', explode, 'active', Gio.SettingsBindFlags.DEFAULT);
+        going.add(explode);
+
+        return page;
+    }
+
+    // The folders that keep a look of their own. They are added in the menu
+    // of a mascot; here they can be seen and taken away again.
+    _folderLooksGroup(settings, window) {
+        const group = new Adw.PreferencesGroup({
+            title: 'Looks for folders',
+            description: 'A Claude you start in one of these folders always ' +
+                'wears this look, and no other mascot gets it. To add a folder, ' +
+                'right-click the mascot of a Claude there and switch on ' +
+                '“Keep this look for …”.',
+        });
+
+        const home = GLib.get_home_dir();
+        let rows = [];
+        const show = () => {
+            rows.forEach(row => group.remove(row));
+            rows = [];
+
+            const looks = settings.get_value('folder-looks').deepUnpack();
+            for (const folder of Object.keys(looks).sort()) {
+                const name = looks[folder];
+                const row = new Adw.ActionRow({
+                    title: folder.startsWith(`${home}/`)
+                        ? `~${folder.slice(home.length)}` : folder,
+                    subtitle: PROPS[name]?.name ?? name,
+                    use_markup: false,
+                });
+                if (PROPS[name])
+                    row.add_prefix(lookPicture(name));
+
+                const remove = new Gtk.Button({
+                    icon_name: 'user-trash-symbolic',
+                    tooltip_text: 'This folder no longer keeps a look',
+                    valign: Gtk.Align.CENTER,
+                    css_classes: ['flat'],
+                });
+                remove.connect('clicked', () => {
+                    const left = settings.get_value('folder-looks').deepUnpack();
+                    delete left[folder];
+                    settings.set_value('folder-looks', new GLib.Variant('a{ss}', left));
+                });
+                row.add_suffix(remove);
+
+                group.add(row);
+                rows.push(row);
+            }
+
+            if (rows.length === 0) {
+                const none = new Adw.ActionRow({title: 'No folder keeps a look yet'});
+                group.add(none);
+                rows.push(none);
+            }
+        };
+        show();
+
+        const id = settings.connect('changed::folder-looks', show);
+        window.connect('close-request', () => {
+            settings.disconnect(id);
+            return false;
+        });
+        return group;
     }
 
     _unlock(settings, window, name) {

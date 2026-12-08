@@ -5,10 +5,11 @@
 #
 #   test-desktop.sh start            start (or restart) it with the current code
 #   test-desktop.sh stop             stop it and everything it started
-#   test-desktop.sh note ID STATUS [EVENT] [FOLDER] [COLOUR] [KIND] [PID]
+#   test-desktop.sh note ID STATUS [EVENT] [FOLDER] [COLOUR] [KIND] [PID] [SOURCE]
 #                                    fake a Claude session (STATUS: idle, working,
 #                                    done, waiting, or "gone" to end it; KIND: bg
-#                                    for a background chat)
+#                                    for a background chat; SOURCE: how it began,
+#                                    "clear" for a chat that follows /clear)
 #   test-desktop.sh shot NAME [X Y W H]
 #                                    photo of the screen -> prints the file name
 #   test-desktop.sh click X Y [right]
@@ -113,8 +114,8 @@ note)
     else
         jq -cn --arg id "$2" --arg status "$3" --arg event "${4:-Test}" \
             --arg cwd "${5:-$HOME/Example}" --arg color "${6:-}" --arg kind "${7:-}" \
-            --argjson pid "${8:-0}" --argjson ts "$(date +%s%3N)" \
-            '{session_id: $id, status: $status, event: $event, cwd: $cwd, color: $color, kind: $kind, pid: $pid, ts: $ts}' \
+            --arg source "${9:-}" --argjson pid "${8:-0}" --argjson ts "$(date +%s%3N)" \
+            '{session_id: $id, status: $status, event: $event, source: $source, cwd: $cwd, color: $color, kind: $kind, pid: $pid, ts: $ts}' \
             > "$d/.$2.tmp" && mv -f "$d/.$2.tmp" "$d/$2.json"
     fi
     ;;
