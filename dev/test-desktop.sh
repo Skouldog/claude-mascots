@@ -5,11 +5,14 @@
 #
 #   test-desktop.sh start            start (or restart) it with the current code
 #   test-desktop.sh stop             stop it and everything it started
-#   test-desktop.sh note ID STATUS [EVENT] [FOLDER] [COLOUR] [KIND] [PID] [SOURCE]
+#   test-desktop.sh note ID STATUS [EVENT] [FOLDER] [COLOUR] [KIND] [PID] [SOURCE] [TOKENS]
 #                                    fake a Claude session (STATUS: idle, working,
 #                                    done, waiting, or "gone" to end it; KIND: bg
 #                                    for a background chat; SOURCE: how it began,
-#                                    "clear" for a chat that follows /clear)
+#                                    "clear" for a chat that follows /clear;
+#                                    TOKENS: how long the chat is, for the chain)
+#   test-desktop.sh set KEY VALUE    change a setting of the mascots (see the
+#                                    schema), for example: set graves true
 #   test-desktop.sh shot NAME [X Y W H]
 #                                    photo of the screen -> prints the file name
 #   test-desktop.sh click X Y [right]
@@ -27,6 +30,10 @@
 #
 # The screen is 2880 x 600 at 200 % unless you say otherwise:
 #   MASCOTS_TEST_SIZE=1920x400 MASCOTS_TEST_SCALE=1 test-desktop.sh start
+#
+# X, Y, W and H are counted in pixels of a 100 % screen: at 200 % the screen
+# above is 1440 x 300 of them, and the top bar is 32 high. A photo of a spot
+# outside the screen makes the test desktop crash.
 #
 # The test desktop has no loudspeaker. To see which sounds would be played,
 # put a stand-in for "pw-play" (a script that writes down how it was called)
@@ -114,8 +121,9 @@ note)
     else
         jq -cn --arg id "$2" --arg status "$3" --arg event "${4:-Test}" \
             --arg cwd "${5:-$HOME/Example}" --arg color "${6:-}" --arg kind "${7:-}" \
-            --arg source "${9:-}" --argjson pid "${8:-0}" --argjson ts "$(date +%s%3N)" \
-            '{session_id: $id, status: $status, event: $event, source: $source, cwd: $cwd, color: $color, kind: $kind, pid: $pid, ts: $ts}' \
+            --arg source "${9:-}" --argjson pid "${8:-0}" --argjson ctx "${10:-0}" \
+            --argjson ts "$(date +%s%3N)" \
+            '{session_id: $id, status: $status, event: $event, source: $source, cwd: $cwd, color: $color, kind: $kind, pid: $pid, ctx: $ctx, ts: $ts}' \
             > "$d/.$2.tmp" && mv -f "$d/.$2.tmp" "$d/$2.json"
     fi
     ;;
@@ -147,6 +155,10 @@ scroll)
 coins)
     mkdir -p "$root/home/.local/share/claude-mascots"
     head -c "$2" /dev/zero | tr '\0' c > "$root/home/.local/share/claude-mascots/coins"
+    ;;
+set)
+    run_in gsettings --schemadir "$(dirname "$here")/$uuid/schemas" \
+        set org.gnome.shell.extensions.claude-mascots "$2" "$3"
     ;;
 eval)
     js "$2"

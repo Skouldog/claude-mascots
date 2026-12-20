@@ -64,6 +64,59 @@
       <summary>A mascot bursts when its window is closed, and its neighbours get blood on them</summary>
     </key>
 
+    <key name="per-chat" type="b">
+      <default>false</default>
+      <summary>One mascot for every chat, not one for every window (for the Claude app, where all chats are in one window)</summary>
+    </key>
+
+    <key name="window-tint" type="b">
+      <default>false</default>
+      <summary>A window with a Claude in it takes a soft shade of the colour of its chat (/color), title bar and all</summary>
+    </key>
+
+    <key name="graves" type="b">
+      <default>false</default>
+      <summary>A mascot that bursts leaves a grave in the top bar, until you log out</summary>
+    </key>
+
+    <key name="weather" type="b">
+      <default>true</default>
+      <summary>Fog drifts over a top bar with a few graves, and with more of them it rains as well (only while the graves are switched on)</summary>
+    </key>
+
+    <key name="weather-transparency" type="i">
+      <range min="0" max="100"/>
+      <default>50</default>
+      <summary>How see-through the weather is behind the clock and the buttons of the top bar, in percent (0: as thick as over the graves, 100: there is none)</summary>
+    </key>
+
+    <key name="ranged" type="b">
+      <default>false</default>
+      <summary>A mascot is shot from afar, by one whose look can do that (a bow, a magic staff, a pistol, a halo and more); the mascot next to it only strikes it when nobody can shoot</summary>
+    </key>
+
+    <key name="fate" type="b">
+      <default>false</default>
+      <summary>A mascot with nobody next to it is struck by lightning that crosses the whole top bar, or turns to dust, instead of bursting by itself</summary>
+    </key>
+
+    <key name="chains" type="b">
+      <default>false</default>
+      <summary>A mascot whose chat has grown long drags a chain, and a ball as well if it is very long</summary>
+    </key>
+
+    <key name="chain-from" type="i">
+      <range min="1" max="2000"/>
+      <default>300</default>
+      <summary>How long a chat has to be for the chain, in thousands of tokens</summary>
+    </key>
+
+    <key name="ball-from" type="i">
+      <range min="1" max="2000"/>
+      <default>500</default>
+      <summary>How long a chat has to be for the ball, in thousands of tokens</summary>
+    </key>
+
     <key name="prefs-page" type="s">
       <default>''</default>
       <summary>The page the settings window should show next (set by the mascot menu)</summary>

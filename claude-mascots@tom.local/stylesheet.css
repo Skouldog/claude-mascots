@@ -19,3 +19,24 @@
 .claude-mascot-tip {
     font-size: 10pt;
 }
+
+/* The looks in the menu of a mascot: tiles side by side. The one the mascot
+   wears has a frame (in the orange of Claude). */
+.claude-mascot-look {
+    padding: 2px;
+    border: 2px solid transparent;
+    border-radius: 9px;
+}
+
+.claude-mascot-look:hover,
+.claude-mascot-look:focus {
+    border-color: rgba(160, 160, 160, 0.6);
+}
+
+.claude-mascot-look.worn {
+    border-color: #d97757;
+}
+
+.claude-mascot-look-name {
+    padding-bottom: 6px;
+}

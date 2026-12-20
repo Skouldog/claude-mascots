@@ -15,7 +15,8 @@
 #   waiting  Claude needs an answer or a permission -> mascot hops in the corner
 #
 # The note also carries the colour of the chat (the one set with /color), so
-# the mascot can wear it, and whether the session is a background chat.
+# the mascot can wear it, whether the session is a background chat, and how
+# long the chat is by now (a number of tokens), for the ball and chain.
 #
 # Every message you send also earns one coin (for unlocking new looks). The
 # coins are counted in ~/.local/share/claude-mascots/coins.
@@ -133,11 +134,19 @@ fi
 
 # Is process $1 a Claude Code program? Its name is "claude", or a version
 # number like "2.1.337" when Claude Code started it by its full path.
+#
+# The Claude app (the desktop program) can be called "claude" as well. It is
+# not Claude Code, it only starts it: such a program has its own files in a
+# folder "resources" next to it.
 is_claude() {
     comm=''
     IFS= read -r comm < "/proc/$1/comm" 2>/dev/null || return 1
     case "$comm" in
-        claude) return 0 ;;
+        claude)
+            exe=$(readlink "/proc/$1/exe" 2>/dev/null)
+            [ -e "${exe%/*}/resources/app.asar" ] && return 1
+            return 0
+            ;;
         [0-9]*.[0-9]*)
             case "$(readlink "/proc/$1/exe" 2>/dev/null)" in
                 */claude/*) return 0 ;;
@@ -158,7 +167,10 @@ pid=0
 kind=''
 p=$PPID
 tries=0
+chain=''
 while [ "${p:-0}" -gt 1 ] && [ "$tries" -lt 12 ]; do
+    # (For ".debug": the programs above this script, nearest first.)
+    [ -e "$dir/.debug" ] && chain="$chain $p:$(cat "/proc/$p/comm" 2>/dev/null)"
     if is_claude "$p"; then
         if [ "$pid" -eq 0 ]; then
             pid=$p
@@ -179,6 +191,8 @@ while [ "${p:-0}" -gt 1 ] && [ "$tries" -lt 12 ]; do
 done
 # Claude Code says so itself, too.
 [ "${CLAUDE_CODE_SESSION_KIND:-}" = bg ] && kind=bg
+[ -e "$dir/.debug" ] && printf '# programs:%s | claude: %s | kind: %s | entry: %s\n' \
+    "$chain" "$pid" "$kind" "${CLAUDE_CODE_ENTRYPOINT:-}" >> "$dir/.debug.log"
 
 # The colour of the chat, if one was set with /color. Claude Code writes it
 # into the file where it keeps the conversation; the last entry counts.
@@ -191,10 +205,39 @@ if [ -r "$transcript" ]; then
     esac
 fi
 
+# How long the chat is by now, in tokens: what Claude was given to read for
+# its last answer, plus that answer. Claude Code notes these numbers with
+# every answer in the file where it keeps the conversation; only the end of
+# that file is read. After /compact the chat is short again. If the end of
+# the file says nothing about it, the number from the last note is kept.
+ctx=''
+if [ -r "$transcript" ]; then
+    ctx=$(tail -n 200 "$transcript" 2>/dev/null |
+        grep -e '"usage"' -e '"compact_boundary"' | tail -n 20 |
+        jq -Rn 'reduce (inputs | fromjson?) as $l (null;
+            if $l.subtype? == "compact_boundary" then 0
+            elif $l.type? == "assistant" and ($l.isSidechain? | not) and $l.message.usage? != null then
+                ($l.message.usage | (.input_tokens // 0) + (.cache_creation_input_tokens // 0)
+                    + (.cache_read_input_tokens // 0) + (.output_tokens // 0))
+            else . end) // empty' 2>/dev/null)
+fi
+case "$ctx" in
+    '' | *[!0-9]*)
+        ctx=0
+        # A new chat starts at nothing. Any other keeps what was known.
+        if [ "$event" != SessionStart ] && [ -n "$current" ]; then
+            ctx=$(printf '%s' "$line" | jq -r '.ctx // 0' 2>/dev/null)
+            case "$ctx" in
+                '' | *[!0-9]*) ctx=0 ;;
+            esac
+        fi
+        ;;
+esac
+
 tmp="$dir/.$sid.$$.tmp"
 jq -cn --arg id "$sid" --arg status "$status" --arg event "$event" \
     --arg cwd "$cwd" --arg color "$color" --arg kind "$kind" --arg source "$source" \
-    --argjson pid "$pid" --argjson ts "$(date +%s%3N)" \
-    '{session_id: $id, status: $status, event: $event, source: $source, cwd: $cwd, color: $color, kind: $kind, pid: $pid, ts: $ts}' \
+    --argjson pid "$pid" --argjson ctx "$ctx" --argjson ts "$(date +%s%3N)" \
+    '{session_id: $id, status: $status, event: $event, source: $source, cwd: $cwd, color: $color, kind: $kind, pid: $pid, ctx: $ctx, ts: $ts}' \
     > "$tmp" 2>/dev/null && mv -f "$tmp" "$file"
 exit 0

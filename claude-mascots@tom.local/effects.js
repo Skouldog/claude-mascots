@@ -4,6 +4,7 @@
  *
  *   - the two ways a new mascot turns up: out of a portal, or from one
  *     orange dot that whirls and grows into it
+ *   - and a third one, for the fallen angel alone: it falls out of the sky
  *   - the burst when its window is closed: blood and pieces fly, fall to
  *     the ground and fade
  *
@@ -16,6 +17,8 @@
  */
 import Cairo from 'cairo';
 
+import {paintFilm} from './films.js';
+import PORTAL_FILM from './films/portal.js';
 import {BODY, drawSprite} from './sprites.js';
 
 function fraction(x) {
@@ -35,24 +38,17 @@ function fillSquares(cr, squares, size, colour, alpha = 1) {
 // ---- the portal -----------------------------------------------------------
 
 export const PORTAL = {
-    seconds: 1.55,      // from the first spark until it is closed again
-    stepOutAt: 0.34,    // when the mascot starts to come out
+    seconds: 1.9,       // from the first spark until it is closed again
+    stepOutAt: 0.62,    // when the mascot starts to come out: the portal
+                        // has turned for a moment by then
     stepOutFor: 0.66,   // how long that takes
 };
 
 const PORTAL_OPENS = 0.3;       // seconds
 const PORTAL_CLOSES = 0.3;
-const PORTAL_RX = 11;           // half its width and height
-const PORTAL_RY = 13;
-const PORTAL_COLORS = [
-    [0.04, 0.01, 0.10],     // the hole in the middle
-    [0.13, 0.05, 0.30],     // the deep
-    [0.36, 0.17, 0.72],
-    [0.60, 0.38, 0.96],
-    [0.82, 0.68, 1.00],     // the rim
-    [0.55, 0.93, 1.00],     // sparks
-    [1.00, 1.00, 1.00],     // the flash when something comes through
-];
+const PORTAL_SPEED = 1.4;       // how much faster it turns than the film runs
+// How far above the ground the middle of the whirl is. It opens from there.
+const PORTAL_MIDDLE = 12.7;
 
 // How far open the portal is at `t` seconds, 0 to 1 (a bit more than 1 for
 // a moment, when it has just sprung open).
@@ -67,78 +63,46 @@ function portalOpen(t) {
     return 1;
 }
 
-/* Draws the portal, `t` seconds after it began to open: a whirl that turns
- * around a dark hole and throws its sparks outwards.
- *   cx, cy   its middle on the drawing surface
+/* Draws the portal, `t` seconds after it began to open: a whirl of light in
+ * a ring, which throws sparks. It is a film (films/portal.js, made from the
+ * "Portal" of pixelfx).
+ *   cx       where its middle is on the drawing surface
+ *   ground   where it stands: the feet of the mascot that comes out of it
+ *   accent   [r, g, b]: its colour (the colour of the chat), or null for
+ *            its own purple
  */
-export function drawPortal(cr, cx, cy, px, t) {
+export function drawPortal(cr, cx, ground, px, t, accent = null) {
     const open = portalOpen(t);
     if (open <= 0.05)
         return;
 
-    const rx = PORTAL_RX * open;
-    const ry = PORTAL_RY * open;
-    const squares = PORTAL_COLORS.map(() => []);
-    cx = Math.round(cx);
-    cy = Math.round(cy);
+    // It opens from its middle: flat at first, like a slit.
+    const middle = PORTAL_MIDDLE * px;
+    const how = {
+        accent,
+        grow: open,
+        squash: Math.min(1, 0.35 + 0.65 * open),
+        alpha: Math.min(1, open * 1.6),
+    };
+    const n = t * PORTAL_FILM.fps * PORTAL_SPEED;
+    const y = ground - middle + middle * open;
+    paintFilm(cr, PORTAL_FILM, n, cx, y, px, how);
 
-    // It turns fastest when it has just opened and while the mascot comes.
-    const turned = t * 1.5 + 0.5 * Math.min(1, t / PORTAL.stepOutAt) ** 2;
-    // The hole lights up for a moment when the mascot comes through.
+    // It lights up for a moment when the mascot comes through.
     const flash = 1 - Math.abs(t - PORTAL.stepOutAt - 0.04) / 0.13;
-
-    for (let y = -Math.ceil(ry); y < ry; y++) {
-        for (let x = -Math.ceil(rx); x < rx; x++) {
-            const u = (x + 0.5) / rx;
-            const v = (y + 0.5) / ry;
-            const r = Math.hypot(u, v);
-            if (r > 1)
-                continue;
-            const turn = Math.atan2(v, u) / (2 * Math.PI);
-            let colour;
-            if (r > 0.86) {
-                // The rim shimmers.
-                colour = fraction(turn * 7 - turned * 1.4) < 0.5 ? 4 : 3;
-            } else if (r < 0.2) {
-                colour = flash > 0 && r < 0.2 * flash + 0.06 ? 6 : 0;
-            } else if (r < 0.28) {
-                // A ring of light around the hole.
-                colour = fraction(turn * 3 - turned * 2) < 0.6 ? 3 : 2;
-            } else {
-                // Three arms that wind out of the middle, tighter the
-                // nearer they are to it, like water around a drain.
-                const arm = fraction(turn * 3 - 1.25 * Math.log(r) - turned * 1.6);
-                if (arm < 0.36)
-                    colour = 1;
-                else if (arm < 0.7)
-                    colour = 2;
-                else
-                    colour = r > 0.62 && arm > 0.86 ? 4 : 3;
-            }
-            squares[colour].push(cx + x * px, cy + y * px);
-        }
+    if (flash > 0) {
+        cr.setOperator(Cairo.Operator.ADD);
+        paintFilm(cr, PORTAL_FILM, n, cx, y, px, {...how, alpha: 0.9 * flash});
+        cr.setOperator(Cairo.Operator.OVER);
     }
-
-    // Sparks are thrown out of it, in a bend.
-    for (let i = 0; i < 9; i++) {
-        const life = fraction(t * 1.5 + i * 0.37);
-        const far = 0.3 + 1.05 * life;
-        const turn = i * 0.61 + turned * 0.35 + 0.42 * life;
-        const x = Math.round(Math.cos(turn * 2 * Math.PI) * rx * far);
-        const y = Math.round(Math.sin(turn * 2 * Math.PI) * ry * far);
-        if (life < 0.85)
-            squares[5].push(cx + x * px, cy + y * px);
-    }
-
-    cr.setAntialias(Cairo.Antialias.NONE);
-    squares.forEach((list, i) => fillSquares(cr, list, px, PORTAL_COLORS[i]));
 }
 
 /* Draws the picture of a mascot bent like in a whirl: turned around the
  * middle of its body, and wound up further the nearer to that middle.
  *   grid        its picture (spriteGrid in sprites.js)
  *   left, top   where the top left corner of its drawing surface is, on this
- *               (bigger) drawing surface
+ *               (bigger) drawing surface. (Its body begins grid.left pixels
+ *               to the right of that.)
  *   bend        size     how big it is (1: as big as it will be)
  *               twist    how far all of it is turned back, in turns
  *               twirl    how much further its middle is wound up, in turns
@@ -165,7 +129,7 @@ function drawWound(cr, grid, left, top, px, bend) {
     top = Math.round(top);
 
     // The middle of the body, which everything turns around.
-    const mx = BODY.width / 2;
+    const mx = grid.left + BODY.width / 2;
     const my = BODY.top + BODY.height / 2;
     const reach = Math.ceil(Math.min(within * (1 + lobes), size * Math.hypot(
         Math.max(mx, grid.width - mx), Math.max(my, grid.height - my))));
@@ -263,7 +227,7 @@ export function drawDot(cr, grid, colour, left, top, px, t) {
 
     left = Math.round(left);
     top = Math.round(top);
-    const mx = BODY.width / 2;
+    const mx = grid.left + BODY.width / 2;
     const my = BODY.top + BODY.height / 2;
     const pale = colour.map(v => v + (1 - v) * 0.55);
     cr.setAntialias(Cairo.Antialias.NONE);
@@ -291,6 +255,175 @@ export function drawDot(cr, grid, colour, left, top, px, t) {
     fillSquares(cr, [left + (mx - 1) * px, top + (my - 1) * px], 2 * px, fed ? pale : colour);
 }
 
+// ---- the fall -------------------------------------------------------------
+
+/* A fallen angel does not step out of a portal. It falls: a star comes
+ * down across the bar, burning white and gold, and where it hits the ground
+ * there is a flash, light stands over the spot for a moment, dust runs off
+ * to both sides, and black feathers fly up and sail down. Then the angel is
+ * there. (The picture is in front of the mascots, not behind them like the
+ * portal.)
+ *   lands     seconds: it comes down for so long
+ *   seconds   by then the last feather lies still and is gone
+ *   from      pixels: where it starts, measured from where it lands: so far
+ *             to the side, and so far above the top of the bar
+ *   room      the picture reaches this far to each side of the body
+ */
+export const FALL = {
+    lands: 0.55,
+    seconds: 2.75,
+    from: [150, 26],
+    room: 160,
+};
+
+const FALL_TAIL = 64;           // pixels: so long is the tail of the star
+const FALL_FEATHERS = 15;
+const STAR = [1, 0.97, 0.86];
+const STAR_GOLD = [1, 0.76, 0.28];
+const STAR_RED = [0.95, 0.38, 0.16];
+const FALL_DUST = [0.62, 0.60, 0.64];
+// (The sheen on the wings of the fallen angel, if its chat has no colour.)
+const FALL_FEATHER = [0.62, 0.52, 0.88];
+
+/* Make up a fall.
+ *   way      1: it comes from the left, -1: from the right
+ *   accent   the colour of the chat, or null: the feathers have it
+ *   random   where chance comes from
+ */
+export function makeFall(way, accent = null, random = Math.random) {
+    return {
+        way,
+        colour: accent ?? FALL_FEATHER,
+        feathers: Array.from({length: FALL_FEATHERS}, () => ({
+            x: (random() - 0.5) * 20,
+            vx: (random() - 0.5) * 190 + way * 22,
+            vy: -(30 + random() * 58),
+            sway: random() * 2 * Math.PI,
+            lit: random() < 0.55,
+        })),
+        rubble: Array.from({length: 10}, () => ({
+            vx: (random() - 0.5) * 130,
+            vy: -(40 + random() * 75),
+        })),
+    };
+}
+
+/* Draws a fall, `t` seconds after it began.
+ *   cx       where the middle of the mascot is on the drawing surface
+ *   ground   where it stands
+ */
+export function drawFall(cr, fall, cx, ground, px, t) {
+    cr.setAntialias(Cairo.Antialias.NONE);
+    const {way, colour} = fall;
+    const dark = colour.map(v => v * 0.45);
+    // Everything is worked out in pixels of a 100 % screen, from where it
+    // lands: the middle of the mascot, on the ground.
+    const dot = (x, y, size, c, alpha = 1) => {
+        cr.rectangle(Math.round(cx + (x - size / 2) * px), Math.round(ground + (y - size / 2) * px),
+            Math.round(size * px), Math.round(size * px));
+        cr.setSourceRGBA(...c, Math.max(0, Math.min(1, alpha)));
+        cr.fill();
+    };
+    const high = ground / px;       // how far the top of the bar is above the ground
+    const aim = [0, -9];
+    const start = [-way * FALL.from[0], -high - FALL.from[1]];
+    const at = s => [start[0] + (aim[0] - start[0]) * s, start[1] + (aim[1] - start[1]) * s];
+
+    if (t < FALL.lands) {
+        // The star: faster and faster, with a long tail that cools down
+        // behind it, from white over gold to the colour of the feathers,
+        // and thins out.
+        const s = (t / FALL.lands) ** 1.6;
+        const long = Math.hypot(aim[0] - start[0], aim[1] - start[1]);
+        for (let back = FALL_TAIL; back >= 0; back--) {
+            const here = s - back / long;
+            if (here < 0)
+                continue;
+            const [x, y] = at(here);
+            const cool = back / FALL_TAIL;
+            const flutter = back > 8 ? Math.sin(back * 0.9 + t * 46) * (0.4 + 1.6 * cool) : 0;
+            dot(x, y + flutter, cool < 0.12 ? 5 : cool < 0.3 ? 4 : cool < 0.55 ? 3 : cool < 0.8 ? 2 : 1,
+                cool < 0.1 ? STAR : cool < 0.45 ? STAR_GOLD : cool < 0.7 ? STAR_RED : colour,
+                1 - 0.85 * cool);
+        }
+        const [x, y] = at(s);
+        dot(x, y, 11, STAR_GOLD, 0.16);
+        dot(x, y, 9, STAR_GOLD, 0.3);
+        dot(x, y, 7, STAR_GOLD, 0.7);
+        dot(x, y, 5, STAR);
+        // Sparks come off it and are left behind.
+        for (let n = 0; n < 12; n++) {
+            const born = (n + 0.5) / 12;
+            const age = (s - born) * FALL.lands;
+            if (age < 0 || age > 0.22)
+                continue;
+            const [sx, sy] = at(born);
+            dot(sx, sy + (n % 2 ? -1 : 1) * (2 + 26 * age), 1, STAR_GOLD, 1 - age / 0.22);
+        }
+        return;
+    }
+
+    const u = t - FALL.lands;
+    // Light stands over where it landed for a moment, from the sky down.
+    if (u < 0.45) {
+        const alpha = (1 - u / 0.45) ** 1.5;
+        for (const [wide, strength] of [[18, 0.14], [10, 0.25], [4, 0.55]]) {
+            cr.rectangle(Math.round(cx - wide / 2 * px), 0, Math.round(wide * px), Math.round(ground));
+            cr.setSourceRGBA(...STAR, strength * alpha);
+            cr.fill();
+        }
+    }
+    // The flash where it lands.
+    if (u < 0.18) {
+        const reach = 6 + 110 * u;
+        const squares = [];
+        for (let y = -Math.ceil(reach); y <= reach; y++) {
+            for (let x = -Math.ceil(reach); x <= reach; x++) {
+                if (Math.hypot(x, y * 1.5) <= reach && aim[1] + y < 0)
+                    squares.push(Math.round(cx + x * px), Math.round(ground + (aim[1] + y) * px));
+            }
+        }
+        fillSquares(cr, squares, px, STAR, 0.9 * (1 - u / 0.18));
+    }
+    // Dust runs off along the ground, to both sides.
+    if (u < 0.7) {
+        const out = 14 + 70 * (1 - (1 - u / 0.7) ** 2);
+        const alpha = 0.7 * (1 - u / 0.7);
+        for (const side of [-1, 1]) {
+            dot(side * out, -2.5, 5, FALL_DUST, alpha);
+            dot(side * (out - 5), -2, 4, FALL_DUST, alpha);
+            dot(side * (out + 3), -5, 3, FALL_DUST, alpha * 0.7);
+            dot(side * (out - 10), -1, 2, FALL_DUST, alpha * 0.8);
+            dot(side * (out - 14), -0.5, 1, FALL_DUST, alpha * 0.6);
+        }
+    }
+    // Bits of the ground fly up and fall back.
+    for (const bit of fall.rubble) {
+        const y = bit.vy * u + 240 * u * u;
+        if (y < 0)
+            dot(bit.vx * u, y - 0.5, 1, FALL_DUST);
+    }
+    // Feathers: thrown up, then they sail down, this way and that, and
+    // lie there for a moment.
+    const left = Math.min(1, (FALL.seconds - t) / 0.5);
+    for (const feather of fall.feathers) {
+        let y = aim[1] - 3 + feather.vy * (1 - Math.exp(-3 * u)) / 3 + 24 * u;
+        let x = feather.x + feather.vx * (1 - Math.exp(-2.4 * u)) / 2.4;
+        const lies = y >= -1;
+        let turned = false;
+        if (lies) {
+            y = -1;
+        } else {
+            const swing = Math.sin(feather.sway + u * 5.5);
+            x += 2.5 * swing;
+            turned = swing > 0;
+        }
+        const c = feather.lit ? colour : dark;
+        dot(x + (turned ? 1 : 0), y - (lies ? 0 : 1), 1, c, left);
+        dot(x + (turned ? 0 : 1), y, 1, lies ? c : dark, left);
+    }
+}
+
 // ---- the burst ------------------------------------------------------------
 
 export const BURST = {
@@ -314,10 +447,12 @@ const WHITE = {body: [1, 1, 1], eye: [1, 1, 1]};
 /* Make up a burst for a mascot.
  *   pose     how the mascot stood when it happened
  *   colors   its colours (the pieces have the colour of its body)
+ *   flash    false: it is not white for a moment first (bones have squeezed
+ *            it thin already)
  * Everything in it is measured from the top left corner of the mascot's
  * drawing surface.
  */
-export function makeBurst(pose, colors) {
+export function makeBurst(pose, colors, flash = true) {
     const bits = [];
     const fling = (speedMin, speedMax, size, colour) => {
         // Up and to the sides, hardly ever straight down.
@@ -349,7 +484,7 @@ export function makeBurst(pose, colors) {
         bit.vx *= Math.min(1, BURST.reach / Math.max(1, Math.abs(bit.vx * bit.lands)));
     }
 
-    return {pose, bits};
+    return {pose, bits, flash};
 }
 
 /* Draws a burst, `t` seconds after it happened.
@@ -360,7 +495,7 @@ export function drawBurst(cr, burst, left, top, px, t) {
     left = Math.round(left);
     top = Math.round(top);
 
-    if (t < FLASH) {
+    if (burst.flash && t < FLASH) {
         // Its body alone, without the prop.
         cr.save();
         cr.translate(left, top);
@@ -370,7 +505,7 @@ export function drawBurst(cr, burst, left, top, px, t) {
         return;
     }
 
-    const flown = t - FLASH;
+    const flown = t - (burst.flash ? FLASH : 0);
     const alpha = Math.max(0, Math.min(1, (BURST.seconds - t) / FADE));
     cr.setAntialias(Cairo.Antialias.NONE);
     for (const bit of burst.bits) {

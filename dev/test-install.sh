@@ -54,6 +54,12 @@ check "hook script can be run" test -x "$ext/hooks/mascot-hook.sh"
 check "settings window copied" test -f "$ext/prefs.js"
 check "settings prepared" test -s "$ext/schemas/gschemas.compiled"
 check "settings can be read, sounds are off" test "$(mascot_setting get sounds-enabled)" = false
+check "extras copied" test -f "$ext/extras.js" -a -f "$ext/graves.js" -a -f "$ext/weather.js" -a -f "$ext/cloth.js" -a -f "$ext/fate.js"
+check "films copied, with their license" test -f "$ext/films.js" -a -f "$ext/films/orb.js" -a -f "$ext/films/pixelfx-LICENSE"
+check "all films copied" test "$(ls "$ext/films" | grep -c '\.js$')" = "$(ls "$repo/$uuid/films" | grep -c '\.js$')" -a -f "$ext/films/portal.js"
+check "the extras are off" test "$(mascot_setting get graves) $(mascot_setting get ranged) $(mascot_setting get chains)" = "false false false"
+check "weather comes with the graves" test "$(mascot_setting get weather)" = true
+check "one mascot per window" test "$(mascot_setting get per-chat)" = false
 check "settings created, private" test "$(stat -c %a "$settings")" = 600
 check "nine hooks added" ours "$count_ours == 9"
 check "question hook has its matcher" ours '.hooks.PreToolUse[0].matcher == "AskUserQuestion|ExitPlanMode"'
@@ -72,9 +78,21 @@ printf '%s' '{"session_id":"abc-123","hook_event_name":"UserPromptSubmit","cwd":
     sh -c "$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' "$settings")"
 check "note written" jq -e '.status == "working" and .session_id == "abc-123"' "$HOME/.cache/claude-mascots/abc-123.json"
 check "one coin for the message" test "$(stat -c %s "$HOME/.local/share/claude-mascots/coins")" = 1
-printf '%s' '{"session_id":"abc-123","hook_event_name":"Stop","cwd":"/tmp"}' |
+check "a chat with nothing in it yet has no length" jq -e '.ctx == 0' "$HOME/.cache/claude-mascots/abc-123.json"
+# What Claude Code notes with an answer: how much it was given to read. A
+# helper agent's answer (isSidechain) does not count.
+{
+    echo '{"type":"assistant","isSidechain":false,"message":{"usage":{"input_tokens":4,"cache_creation_input_tokens":1000,"cache_read_input_tokens":300000,"output_tokens":96}}}'
+    echo '{"type":"assistant","isSidechain":true,"message":{"usage":{"input_tokens":900000,"output_tokens":1}}}'
+} > "$HOME/chat.jsonl"
+printf '%s' "{\"session_id\":\"abc-123\",\"hook_event_name\":\"Stop\",\"cwd\":\"/tmp\",\"transcript_path\":\"$HOME/chat.jsonl\"}" |
     sh -c "$(jq -r '.hooks.Stop[0].hooks[0].command' "$settings")"
 check "no coin for Claude's answer" test "$(stat -c %s "$HOME/.local/share/claude-mascots/coins")" = 1
+check "the note says how long the chat is" jq -e '.status == "done" and .ctx == 301100' "$HOME/.cache/claude-mascots/abc-123.json"
+echo '{"type":"system","subtype":"compact_boundary"}' >> "$HOME/chat.jsonl"
+printf '%s' "{\"session_id\":\"abc-123\",\"hook_event_name\":\"UserPromptSubmit\",\"cwd\":\"/tmp\",\"transcript_path\":\"$HOME/chat.jsonl\"}" |
+    sh -c "$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' "$settings")"
+check "after /compact the chat is short again" jq -e '.status == "working" and .ctx == 0' "$HOME/.cache/claude-mascots/abc-123.json"
 printf '%s' '{"session_id":"abc-123","hook_event_name":"SessionEnd","reason":"clear","cwd":"/tmp"}' |
     sh -c "$(jq -r '.hooks.SessionEnd[0].hooks[0].command' "$settings")"
 check "/clear keeps the note" test -e "$HOME/.cache/claude-mascots/abc-123.json"

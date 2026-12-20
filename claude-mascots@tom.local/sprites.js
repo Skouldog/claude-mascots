@@ -11,6 +11,12 @@
  */
 import Cairo from 'cairo';
 
+import {waved} from './cloth.js';
+import {filmParts, filmSize, isFine, paintFilm} from './films.js';
+import COIN_FILM from './films/coin.js';
+import HALO_FILM from './films/halo.js';
+import ORB_FILM from './films/orb.js';
+
 export const COLS = 12;
 export const ROWS = 9;
 
@@ -132,10 +138,21 @@ export const MASCOT_COLORS = {
     eye: [0.13, 0.09, 0.07],
 };
 
-const GOLD = [0.949, 0.757, 0.306];
+// What the props are made of, each from where the light falls on it to
+// where it is in the shade.
 const WHITE = [1, 1, 1];
-const STEEL = [0.816, 0.855, 0.890];
+const GOLD_LIT = [1.00, 0.93, 0.60];
+const GOLD = [0.949, 0.757, 0.306];
+const GOLD_DARK = [0.75, 0.52, 0.18];
+const STEEL_LIT = [0.95, 0.97, 1.00];
+const STEEL = [0.80, 0.84, 0.90];
+const STEEL_MID = [0.60, 0.65, 0.75];
+const STEEL_DARK = [0.41, 0.45, 0.56];
+const STEEL_DEEP = [0.26, 0.28, 0.38];
+const WOOD_LIT = [0.85, 0.65, 0.46];
 const WOOD = [0.698, 0.494, 0.337];
+const WOOD_DARK = [0.51, 0.34, 0.25];
+const WOOD_DEEP = [0.34, 0.22, 0.18];
 
 // The colours a chat can have in Claude Code (/color). The accent of the
 // prop takes the colour of its chat.
@@ -150,174 +167,343 @@ export const CHAT_COLORS = {
     pink: [0.957, 0.522, 0.729],
 };
 
-/* Props. Every mascot wears exactly one.
+/* Props. Every mascot wears exactly one. They are finer than the mascot:
+ * one letter of their pictures is one pixel, not a square of four, and
+ * every material has a few shades, with the light from the upper left.
  *
  *   name     what it is called in the menu and in the settings
  *   price    how many coins it costs to unlock. Without a price it is free
  *            and there from the start.
- *   on       'head': a hat, 12 squares wide like the mascot
+ *   on       'head': a hat, 24 pixels wide like the mascot
  *            'hand': something to hold in the right hand
- *   colors   which letter is which colour
+ *            'back': something on its back, like wings. It is painted
+ *            behind the mascot and can be wider than it, to both sides.
+ *   colors   which letter is which colour: [r, g, b], or [r, g, b, alpha]
+ *            for something see-through
  *   accent   the letter that takes the colour of the chat, if the chat has
  *            one. That is how the mascots can be told apart.
- *   tints    letters that follow the accent as a lighter (above 0) or a
- *            darker (below 0) shade of the chat's colour
+ *   tints    letters that are a shade of the accent: lighter (above 0) or
+ *            darker (below 0). They follow the colour of the chat too.
+ *   art      its picture
  *
  * For hats:
  *   sink     how many rows at the bottom of the hat cover the top of the head
  *
+ * For things on the back:
+ *   left     how many pixels of the picture are left of the body
+ *   sink     how many rows at its bottom are behind the body, and not above
+ *            the head
+ *
  * For things to hold:
- *   col      the column where the left edge of the picture goes
- *   grip     the row of the picture that the hand holds
+ *   x        where the left edge of the picture goes, in pixels from the
+ *            left edge of the body
+ *   grip     the row of the picture that is level with the hand
  *   planted  true: it stands on the ground and does not move with the hand
+ *
+ * A prop can move a little by itself:
+ *   frames   more pictures of it. Each is a whole picture like `art`, or
+ *            only what is different from `art`: a list of [x, y, letter].
+ *            They are shown one after the other, then `art` again.
+ *   every    for how many steps each of them is seen (default 3)
+ *   rest     for how many steps `art` is seen before they come again
+ *            (default: as long as one of them, so it moves all the time)
+ *   wave     its cloth waves in the wind (see cloth.js): {swing, wave,
+ *            steps, shades}. `shades` are the letters of the cloth, from
+ *            the lightest to the darkest.
  *   twinkle  letters that swap colours while Claude works (a little sparkle)
  *
- * A prop can also be worked out anew for every picture instead of being
- * drawn with letters, so that it can move by itself (the magic orb):
- *   size     [columns, rows]: how much room it needs
- *   magic    the function that makes it (see orbParts)
+ * And it can be worked out anew for every picture instead of being drawn
+ * with letters (the magic orb and the halo, which are films: see films.js):
+ *   size     [width, height]: how much room it needs, in pixels
+ *   magic    the function that makes it (see orbParts and haloParts)
  */
 export const PROPS = {
     wizardHat: {
         name: 'Wizard hat',
         on: 'head',
-        colors: {p: [0.573, 0.451, 0.902], y: GOLD},
+        colors: {p: [0.573, 0.451, 0.902], Y: GOLD_LIT, y: GOLD, z: GOLD_DARK, w: WHITE},
         accent: 'p',
-        sink: 1,
+        tints: {P: 0.32, q: -0.24, Q: -0.46},
+        sink: 2,
         art: [
-            '......pp....',
-            '....pppp....',
-            '...yyyyyy...',
-            '.pppppppppp.',
+            '..............Pp........',
+            '.............Pppq.......',
+            '...........PPpppq.......',
+            '..........PPppppqq......',
+            '.........PPpppppqq......',
+            '........PPpppppppqq.....',
+            '.......YYyyYyyyyyzzz....',
+            '......PPpppppppppqqqQ...',
+            '.PPPPPpppppppppppppqqqQ.',
+            '..QQqqqqqqqqqqqqqqqqQQ..',
         ],
+        // A star lights up on it now and then.
+        frames: [
+            [[13, 4, 'w']],
+            [[13, 3, 'w'], [12, 4, 'w'], [13, 4, 'w'], [14, 4, 'w'], [13, 5, 'w']],
+            [[13, 4, 'w']],
+        ],
+        every: 2,
+        rest: 38,
+        twinkle: {y: 'Y', Y: 'y'},
     },
     archerHat: {
         name: 'Archer hat',
         on: 'head',
-        colors: {g: [0.365, 0.722, 0.384], f: [0.965, 0.933, 0.851]},
+        colors: {
+            g: [0.365, 0.722, 0.384],
+            F: WHITE,
+            f: [0.93, 0.88, 0.78],      // the feather
+            r: [0.88, 0.30, 0.29],      // its red end
+        },
         accent: 'g',
-        sink: 1,
+        tints: {G: 0.3, h: -0.25, H: -0.46},
+        sink: 2,
         art: [
-            '........ff..',
-            '...gggg.f...',
-            '..gggggggg..',
-            'gggggggggg..',
+            '....F...................',
+            '...Ff....GGGg...........',
+            '..rFf..GGGgggh..........',
+            '..rf..GGggggghhh........',
+            '.rrf.GGgggggggghhhh.....',
+            '..f.GGgggggggggggghhhh..',
+            '..HhGGgggggggggggggggghh',
+            '...HHHhhhhhhhhhhhhhhHHH.',
         ],
+        // The feather sways.
+        frames: [
+            [[4, 0, '.'], [5, 0, 'F'], [3, 1, '.'], [5, 1, 'F'], [4, 1, 'f']],
+        ],
+        every: 7,
     },
     crown: {
         name: 'Crown',
         on: 'head',
-        colors: {y: GOLD, r: [0.898, 0.282, 0.302]},
+        colors: {Y: GOLD_LIT, y: GOLD, z: GOLD_DARK, r: [0.898, 0.282, 0.302], w: WHITE},
         accent: 'r',
-        sink: 0,
+        tints: {R: 0.4},
+        sink: 1,
         art: [
-            '..y..yy..y..',
-            '..yyryyryy..',
+            '....YY.....YY.....YY....',
+            '....Yy....YYyy....yz....',
+            '....Yyy..YYyyyy..yyz....',
+            '....YyyyYYyRryyyyyyz....',
+            '....YRryyyyrryyyyRrz....',
+            '....zzzzzzzzzzzzzzzz....',
         ],
+        // Its stones glint, one after the other.
+        frames: [
+            [[5, 4, 'w']],
+            [[11, 3, 'w']],
+            [[17, 4, 'w']],
+        ],
+        every: 2,
+        rest: 30,
     },
     darkHelmet: {
         name: 'Dark helmet',
         on: 'head',
         colors: {
-            d: [0.337, 0.357, 0.431],   // dark steel
-            h: [0.875, 0.843, 0.776],   // horns
+            B: [0.94, 0.91, 0.83],      // horns
+            b: [0.80, 0.75, 0.66],
+            c: [0.58, 0.53, 0.47],
+            L: [0.56, 0.59, 0.70],      // dark steel
+            d: [0.36, 0.38, 0.48],
+            k: [0.24, 0.25, 0.34],
+            K: [0.14, 0.15, 0.21],
             r: [0.863, 0.200, 0.271],   // crest
         },
         accent: 'r',
-        sink: 2,
+        tints: {R: 0.3, q: -0.3},
+        sink: 6,
         art: [
-            '.....rr.....',
-            'h....rr....h',
-            'hh.dddddd.hh',
-            '.hddddddddh.',
-            '..dddddddd..',
+            '.B....................B.',
+            'Bb....................bc',
+            'Bb.........Rr.........bc',
+            'Bbc.......RRrq.......Bbc',
+            '.Bbc....LLRrrqdd....Bbc.',
+            '..Bbc.LLddRrrqdddk.Bbc..',
+            '...BbLLdddRrrqddddkbc...',
+            '...cLLddddRrrqdddddkc...',
+            '...LLdddddRrrqddddddk...',
+            '...LddddddRrrqddddddk...',
+            '...LdddddddrqdddddddK...',
+            '...LdKKKKKKddKKKKKKdK...',
+            '...Ld......dd......dK...',
+            '...Lk......dk......kK...',
         ],
+        // Something glows under its brow now and then.
+        frames: [
+            [[7, 11, 'r'], [16, 11, 'r']],
+            [[6, 11, 'r'], [7, 11, 'R'], [8, 11, 'r'], [15, 11, 'r'], [16, 11, 'R'], [17, 11, 'r']],
+            [[7, 11, 'r'], [16, 11, 'r']],
+        ],
+        every: 3,
+        rest: 44,
     },
     staff: {
         name: 'Magic staff',
         on: 'hand',
-        colors: {c: [0.361, 0.839, 0.941], w: WHITE, b: WOOD},
+        colors: {c: [0.361, 0.839, 0.941], w: WHITE, N: WOOD_LIT, n: WOOD_DARK, v: WOOD_DEEP},
         accent: 'c',
-        col: 11,
-        grip: 6,
+        tints: {C: 0.45, k: -0.3},
+        x: 20,
+        grip: 14,
         planted: true,
-        twinkle: {c: 'w', w: 'c'},
+        twinkle: {c: 'w', w: 'c', C: 'w'},
         art: [
-            '.c.',
-            'cwc',
-            '.c.',
-            '.b.',
-            '.b.',
-            '.b.',
-            '.b.',
-            '.b.',
-            '.b.',
-            '.b.',
-            '.b.',
+            '...C...',
+            '..CCc..',
+            '.CwCcc.',
+            '.CCcck.',
+            '..cck..',
+            '.n.k.n.',
+            '.nNnNv.',
+            '..NNv..',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '..NNnv.',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '...nv..',
         ],
+        // The light in its stone comes and goes.
+        frames: [
+            [[2, 2, 'C'], [3, 2, 'w'], [3, 3, 'C']],
+            [[2, 2, 'C'], [3, 2, 'w'], [2, 3, 'w'], [3, 3, 'w'], [3, 1, 'w']],
+            [[2, 2, 'C'], [3, 2, 'w'], [3, 3, 'C']],
+        ],
+        every: 3,
+        rest: 14,
     },
     sword: {
         name: 'Sword',
         on: 'hand',
-        colors: {s: STEEL, g: GOLD, h: [0.608, 0.404, 0.275]},
+        colors: {
+            s: STEEL, Y: GOLD_LIT, y: GOLD, z: GOLD_DARK, w: WHITE,
+            b: [0.47, 0.30, 0.22], B: [0.62, 0.41, 0.29],
+        },
         accent: 's',
-        col: 11,
-        grip: 5,
+        tints: {S: 0.55, d: -0.3},
+        x: 20,
+        grip: 15,
         art: [
-            '.s.',
-            '.s.',
-            '.s.',
-            '.s.',
-            '.s.',
-            'ggg',
-            '.h.',
+            '...S...',
+            '..SSd..',
+            '..Ssd..',
+            '..Ssd..',
+            '..Ssd..',
+            '..Ssd..',
+            '..Ssd..',
+            '..Ssd..',
+            '..Ssd..',
+            '..Ssd..',
+            '..Ssd..',
+            '..Ssd..',
+            'YYYyyyz',
+            '.zyyyz.',
+            '...B...',
+            '...b...',
+            '...B...',
+            '..yYz..',
         ],
+        // A glint runs up the blade.
+        frames: [
+            [[2, 10, 'w'], [2, 9, 'w']],
+            [[2, 7, 'w'], [2, 6, 'w'], [3, 7, 'w']],
+            [[2, 4, 'w'], [2, 3, 'w'], [3, 4, 'w']],
+            [[3, 0, 'w'], [2, 1, 'w']],
+        ],
+        every: 1,
+        rest: 46,
     },
     bow: {
         name: 'Bow',
         on: 'hand',
-        colors: {b: [0.776, 0.565, 0.353], s: [0.620, 0.620, 0.600]},
+        colors: {
+            b: [0.776, 0.565, 0.353],
+            s: [0.78, 0.78, 0.74],      // the string
+            l: [0.40, 0.27, 0.21],      // leather around the grip
+            L: [0.56, 0.38, 0.28],
+        },
         accent: 'b',
-        col: 12,
-        grip: 3,
+        tints: {B: 0.35, d: -0.3},
+        x: 19,
+        grip: 8,
         art: [
-            'b..',
-            'sb.',
-            's.b',
-            's.b',
-            's.b',
-            'sb.',
-            'b..',
+            'sBb...',
+            's.Bb..',
+            's..Bb.',
+            's..Bbd',
+            's...bd',
+            's...bd',
+            's...bd',
+            's..LLl',
+            's..Lll',
+            's..Lll',
+            's...bd',
+            's...bd',
+            's...bd',
+            's..Bbd',
+            's..Bb.',
+            's.Bb..',
+            'sBb...',
         ],
     },
     potion: {
         name: 'Potion',
         on: 'hand',
         colors: {
-            k: WOOD,                    // cork
-            n: [0.780, 0.860, 0.900],   // glass
-            l: [0.925, 0.345, 0.706],   // the potion itself
+            k: WOOD, K: WOOD_DARK,              // cork
+            g: [0.72, 0.82, 0.88, 0.85],        // glass
+            G: [0.93, 0.97, 1.00],
+            l: [0.925, 0.345, 0.706],           // the potion itself
             w: WHITE,
         },
         accent: 'l',
-        col: 12,
-        grip: 3,
+        tints: {L: 0.4, m: -0.3},
+        x: 19,
+        grip: 1,
         art: [
-            '.k.',
-            '.n.',
-            'wll',
-            'lll',
+            '...kkK...',
+            '...GgG...',
+            '...Ggg...',
+            '..Ggggg..',
+            '.GLLLlmg.',
+            'GLwLlllmg',
+            'GLLlllmmg',
+            'gLlllllmg',
+            '.gllmmmg.',
+            '..ggggg..',
         ],
+        // It bubbles.
+        frames: [
+            [[5, 7, 'w']],
+            [[4, 6, 'w'], [6, 7, 'L']],
+            [[5, 5, 'w'], [3, 7, 'w']],
+            [[3, 6, 'w']],
+        ],
+        every: 3,
+        rest: 6,
     },
     orb: {
         name: 'Magic orb',
         on: 'hand',
-        colors: {g: [0.40, 0.90, 0.32]},   // its glow, if the chat has no colour
+        colors: {g: [0.26, 0.52, 0.98]},   // blue, if the chat has no colour
         accent: 'g',
-        col: 10,
-        grip: 7,
+        x: 18,
+        grip: 14,
         planted: true,                  // it floats by itself, next to the head
-        size: [6, 6],
+        size: [16, 12],
         magic: orbParts,
     },
 
@@ -325,141 +511,589 @@ export const PROPS = {
 
     torch: {
         name: 'Torch',
-        price: 15,
+        price: 100,
         on: 'hand',
-        colors: {o: [0.965, 0.490, 0.180], y: [0.992, 0.859, 0.357], b: WOOD},
+        colors: {
+            o: [0.965, 0.490, 0.180],
+            k: [0.30, 0.31, 0.39], K: [0.50, 0.52, 0.62],   // its iron head
+            N: WOOD_LIT, n: WOOD_DARK,
+        },
         accent: 'o',
-        col: 11,
-        grip: 5,
-        twinkle: {o: 'y', y: 'o'},     // the flame flickers
+        tints: {y: 0.5, Y: 0.85, r: -0.25},
+        x: 20,
+        grip: 11,
         art: [
-            '..o',
-            '.oo',
-            'oyo',
-            'oyo',
-            '.b.',
-            '.b.',
-            '.b.',
+            '...o...',
+            '..oo...',
+            '..oyo..',
+            '.oyyo..',
+            '.oyYyo.',
+            '.ryYyo.',
+            '..ryo..',
+            '..kKk..',
+            '..kkk..',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '...nn..',
         ],
+        // The flame flickers.
+        frames: [
+            [
+                '....o..',
+                '...oo..',
+                '..oyo..',
+                '..oyyo.',
+                '.oyYyo.',
+                '.rYYyo.',
+                '..ryo..',
+                '..kKk..',
+                '..kkk..',
+                '...Nn..',
+                '...Nn..',
+                '...Nn..',
+                '...Nn..',
+                '...Nn..',
+                '...Nn..',
+                '...nn..',
+            ],
+            [
+                '.......',
+                '...o...',
+                '..oyoo.',
+                '.oyyyo.',
+                '.oyYyo.',
+                '.ryYyr.',
+                '..ryr..',
+                '..kKk..',
+                '..kkk..',
+                '...Nn..',
+                '...Nn..',
+                '...Nn..',
+                '...Nn..',
+                '...Nn..',
+                '...Nn..',
+                '...nn..',
+            ],
+        ],
+        every: 2,
     },
     mushroomCap: {
         name: 'Mushroom cap',
-        price: 25,
+        price: 150,
         on: 'head',
-        colors: {r: [0.871, 0.255, 0.275], w: [0.980, 0.965, 0.925]},
+        colors: {
+            r: [0.871, 0.255, 0.275],
+            w: [0.98, 0.965, 0.925], W: [0.82, 0.79, 0.76],
+            g: [0.93, 0.86, 0.74], G: [0.72, 0.64, 0.54],   // its gills
+        },
         accent: 'r',
-        sink: 1,
+        tints: {R: 0.3, q: -0.25, Q: -0.46},
+        sink: 2,
         art: [
-            '...rrrrrr...',
-            '..rwwrrrrr..',
-            '.rrwwrrrwrr.',
-            '.rrrrrrrrrr.',
+            '.........RRRRrr.........',
+            '......RRRrrwwrrrrq......',
+            '....RRrrrrwwwWrrrrrq....',
+            '...RRwwrrrrwWrrrrwrrq...',
+            '..RRwwwWrrrrrrrrwwWrrq..',
+            '.RRrrwWrrrrrrrrrrwWrrqq.',
+            '.RrrrrrrrrwwrrrrrrrrrqqQ',
+            'QqqqqqqqqqqqqqqqqqqqqqQQ',
+            '...GggGggGggGggGggGgg...',
         ],
+    },
+    whip: {
+        name: 'Whip',
+        price: 200,
+        on: 'hand',
+        colors: {l: [0.690, 0.455, 0.275], h: [0.30, 0.21, 0.18], H: [0.46, 0.33, 0.26]},
+        accent: 'l',
+        tints: {L: 0.35, m: -0.3},
+        x: 20,
+        grip: 5,
+        art: [
+            '....LLl....',
+            '...L...lm..',
+            '..L.....lm.',
+            '..L......l.',
+            '..Hh.....lm',
+            '..Hh.....lm',
+            '..hh....lm.',
+            '..hh...lm..',
+            '......lm...',
+            '.....lm....',
+            '.....lm....',
+            '......lm...',
+            '.......lmm.',
+            '.........lm',
+        ],
+        // Its end twitches.
+        frames: [
+            [[7, 12, '.'], [8, 12, '.'], [9, 12, '.'], [9, 13, '.'], [10, 13, '.'],
+                [7, 12, 'l'], [8, 13, 'l'], [9, 13, 'm']],
+        ],
+        every: 8,
     },
     shield: {
         name: 'Shield',
-        price: 40,
+        price: 300,
         on: 'hand',
-        colors: {s: STEEL, c: [0.325, 0.573, 0.973], y: GOLD},
+        colors: {
+            S: STEEL_LIT, s: STEEL, d: STEEL_DARK,
+            c: [0.325, 0.573, 0.973],
+            Y: GOLD_LIT, y: GOLD, w: WHITE,
+        },
         accent: 'c',
-        col: 10,
-        grip: 2,
+        tints: {C: 0.3, m: -0.28},
+        x: 17,
+        grip: 5,
         art: [
-            'ssss',
-            'sccs',
-            'sycs',
-            'sccs',
-            '.ss.',
+            'SSSSSSSSd',
+            'SCCCyccmd',
+            'SCCcycmmd',
+            'SCcyyymmd',
+            'SyyyYyyyd',
+            'SCcyyymmd',
+            'SCccycmmd',
+            'sCccycmmd',
+            '.sccycmd.',
+            '.sscymdd.',
+            '..sscdd..',
+            '...sdd...',
         ],
+        // The light catches its rim.
+        frames: [
+            [[0, 1, 'w'], [1, 0, 'w'], [0, 0, 'w']],
+            [[3, 0, 'w'], [4, 0, 'w'], [1, 1, 'w']],
+            [[7, 0, 'w'], [6, 0, 'w']],
+        ],
+        every: 1,
+        rest: 52,
     },
     jesterHat: {
         name: 'Jester hat',
-        price: 50,
+        price: 400,
         on: 'head',
-        colors: {r: [0.871, 0.255, 0.275], b: [0.275, 0.490, 0.902], y: GOLD},
+        colors: {
+            r: [0.871, 0.255, 0.275],
+            b: [0.275, 0.490, 0.902], B: [0.50, 0.68, 0.97], D: [0.19, 0.34, 0.66],
+            Y: GOLD_LIT, y: GOLD, z: GOLD_DARK,
+        },
         accent: 'r',
-        sink: 1,
+        tints: {R: 0.3, q: -0.28},
+        sink: 2,
         art: [
-            'y..........y',
-            'rr........bb',
-            '.rrr....bbb.',
-            '..rrrrbbbb..',
-            '..rrrrbbbb..',
+            '...........YY...........',
+            '..........RrbB..........',
+            '..RRr....RRrbbB....bbD..',
+            '.RRrrr..RRrrbbbB..bbbbD.',
+            '.Rr.rrrRRrrrbbbbBbbb.bD.',
+            '.yY..rrrrrrrbbbbbbb..yY.',
+            '.zy...rrrrrrbbbbbb...zy.',
+            '.....qrrrrrrbbbbbbD.....',
+            '....YyYyYyYyYyYyYyYy....',
+            '....zzzzzzzzzzzzzzzz....',
         ],
+        // Its bells swing.
+        frames: [
+            [[1, 5, '.'], [2, 5, 'r'], [1, 6, 'y'], [2, 6, 'Y'], [1, 7, 'z'], [2, 7, 'y'],
+                [21, 5, 'b'], [22, 5, '.'], [21, 6, 'y'], [22, 6, 'Y'], [21, 7, 'z'], [22, 7, 'y'],
+                [11, 0, '.'], [12, 0, 'Y'], [13, 0, 'Y']],
+        ],
+        every: 5,
     },
     axe: {
         name: 'Battle axe',
-        price: 65,
+        price: 500,
         on: 'hand',
-        colors: {s: STEEL, b: WOOD},
+        colors: {s: STEEL, m: STEEL_MID, N: WOOD_LIT, n: WOOD_DARK, w: WHITE},
         accent: 's',
-        col: 11,
-        grip: 5,
+        tints: {S: 0.55, d: -0.35},
+        x: 18,
+        grip: 11,
         art: [
-            '.b.s',
-            '.bss',
-            '.bss',
-            '.b.s',
-            '.b..',
-            '.b..',
-            '.b..',
+            '.....Nn....',
+            'Ss...Nn...m',
+            'Sss..Nn..mm',
+            'SssmsNnsmmd',
+            'SssmmNnmmmd',
+            'SssmsNnsmmd',
+            'Sss..Nn..mm',
+            'Ss...Nn...m',
+            '.....Nn....',
+            '.....Nn....',
+            '.....Nn....',
+            '.....Nn....',
+            '.....Nn....',
+            '.....Nn....',
+            '.....Nn....',
+            '.....Nn....',
+            '.....Nn....',
+            '.....nn....',
         ],
+        // A glint runs down its edge.
+        frames: [
+            [[0, 1, 'w'], [0, 2, 'w']],
+            [[0, 3, 'w'], [0, 4, 'w'], [1, 4, 'w']],
+            [[0, 6, 'w'], [0, 7, 'w']],
+        ],
+        every: 1,
+        rest: 58,
+    },
+    pistol: {
+        name: 'Pistol',
+        price: 650,
+        on: 'hand',
+        colors: {
+            S: [0.66, 0.69, 0.78], s: [0.44, 0.47, 0.57], d: [0.29, 0.31, 0.40],
+            D: [0.19, 0.20, 0.27],
+            a: [0.84, 0.87, 0.93],          // the muzzle
+            h: [0.608, 0.404, 0.275],       // the grip
+            Y: GOLD, y: GOLD_DARK,
+            g: [0.85, 0.85, 0.90, 0.55],    // smoke
+            G: [0.85, 0.85, 0.90, 0.3],
+        },
+        accent: 'h',
+        tints: {H: 0.3, k: -0.3},
+        x: 21,
+        grip: 6,
+        art: [
+            '..........',
+            '..........',
+            '..........',
+            '.SSSSSSSSa',
+            'HsssssssdD',
+            'HhhdYy....',
+            'Hhh.y.....',
+            'hhk.......',
+            'hk........',
+        ],
+        // A wisp of smoke from the muzzle, now and then.
+        frames: [
+            [[9, 2, 'g']],
+            [[9, 1, 'g'], [8, 2, 'G']],
+            [[8, 0, 'G'], [9, 1, 'G']],
+        ],
+        every: 3,
+        rest: 70,
     },
     banner: {
         name: 'Banner',
-        price: 100,
+        price: 800,
         on: 'hand',
-        colors: {f: [0.871, 0.255, 0.275], y: GOLD, b: WOOD},
+        colors: {f: [0.871, 0.255, 0.275], Y: GOLD_LIT, y: GOLD, N: WOOD_LIT, n: WOOD_DARK},
         accent: 'f',
-        col: 11,
-        grip: 6,
+        tints: {F: 0.3, e: -0.25, E: -0.45},
+        x: 22,
+        grip: 14,
         planted: true,
         art: [
-            '.y...',
-            '.bfff',
-            '.bfff',
-            '.bff.',
-            '.b...',
-            '.b...',
-            '.b...',
-            '.b...',
-            '.b...',
-            '.b...',
-            '.b...',
+            'Yy............',
+            'NnFFFFFfff....',
+            'NnFffffffffff.',
+            'NnfffYfffffffe',
+            'NnffYyYffffee.',
+            'NnfffYfffffffe',
+            'Nnfffffffffee.',
+            'Nneeeeeeee....',
+            'Nn............',
+            'Nn............',
+            'Nn............',
+            'Nn............',
+            'Nn............',
+            'Nn............',
+            'Nn............',
+            'Nn............',
+            'Nn............',
+            'Nn............',
+            'Nn............',
+            'Nn............',
+            'Nn............',
+            'Nn............',
+            'Nn............',
         ],
+        wave: {swing: 1, wave: 9, steps: 6, shades: 'FfeE'},
+        every: 2,
     },
     knightHelmet: {
         name: 'Knight helmet',
-        price: 130,
+        price: 1000,
         on: 'head',
         colors: {
-            s: STEEL,
-            d: [0.290, 0.314, 0.380],   // the slit of the visor
+            S: STEEL_LIT, s: STEEL, m: STEEL_MID, d: STEEL_DARK, D: STEEL_DEEP,
             r: [0.871, 0.255, 0.275],   // plume
         },
         accent: 'r',
-        sink: 2,
+        tints: {R: 0.3, q: -0.28},
+        sink: 8,
         art: [
-            '.......rr...',
-            '.....rrr....',
-            '...ssssss...',
-            '..ssssssss..',
-            '..sdddddds..',
+            '............RRr.........',
+            '..........RRRrrrq.......',
+            '........SSSSSrrrrqq.....',
+            '......SSSsssSmmmrrqq....',
+            '.....SSsssssSmmmmmrqq...',
+            '....SSssssssSmmmmmmd.q..',
+            '....SsssssssSmmmmmmdD...',
+            '...SSsssssssSmmmmmmmdD..',
+            '...SssssssssSmmmmmmmdD..',
+            '...SssssssssSmmmmmmmdD..',
+            '...SsdssssssSmmmmmdmdD..',
+            '...DDDDDDDDDSDDDDDDDDD..',
+            '...Ss.......S......mdD..',
+            '...Ss.......S......mdD..',
+            '...SsmsmsmssSmsmsmsmdD..',
+            '....sssssssssmmmmmmdD...',
         ],
+        // Its plume sways.
+        frames: [
+            [[12, 0, '.'], [13, 0, 'R'], [14, 0, 'R'], [15, 0, 'r'], [10, 1, '.'], [17, 1, 'q'],
+                [19, 2, 'q'], [20, 3, 'q']],
+        ],
+        every: 6,
+    },
+    sunCrown: {
+        name: 'Sun crown',
+        price: 1500,
+        on: 'head',
+        colors: {y: GOLD},
+        accent: 'y',
+        tints: {w: 0.82, Y: 0.4, z: -0.3},
+        sink: 1,
+        art: [
+            '...........YY...........',
+            '.....Y.....YY.....Y.....',
+            '......Y....yy....Y......',
+            '.Y.....y.YYYYYY.y.....Y.',
+            '..YY....YYYwwYYY....YY..',
+            '....yy.YYwwwwwwYY.yy....',
+            '.......YwwwwwwwwY.......',
+            'YYy...YYwwwwwwwwYY...yYY',
+            '......zyyYYYYYYyyz......',
+        ],
+        // It shimmers: its rays draw in, and then their tips light up.
+        frames: [
+            [[11, 0, '.'], [12, 0, '.'], [5, 1, '.'], [18, 1, '.'], [1, 3, '.'], [22, 3, '.'],
+                [0, 7, '.'], [23, 7, '.']],
+            [[11, 0, 'w'], [12, 0, 'w'], [5, 1, 'w'], [18, 1, 'w'], [1, 3, 'w'], [22, 3, 'w'],
+                [0, 7, 'w'], [23, 7, 'w']],
+        ],
+        every: 4,
     },
     halo: {
         name: 'Halo',
-        price: 200,
+        price: 2500,
         on: 'head',
-        colors: {y: [0.992, 0.875, 0.412]},
+        colors: {y: [1.000, 0.850, 0.200]},    // gold, if the chat has no colour
         accent: 'y',
-        sink: 0,
+        sink: 4,
+        size: [24, 12],
+        magic: haloParts,
+    },
+    fallenAngel: {
+        name: 'Fallen angel',
+        price: 3000,
+        on: 'back',
+        colors: {
+            l: [0.62, 0.52, 0.88],      // the sheen on its black feathers
+            Y: [0.98, 0.86, 0.45],      // its halo: gold that has gone dull
+            y: [0.85, 0.66, 0.28],
+            z: [0.60, 0.42, 0.18],
+            w: WHITE,
+        },
+        accent: 'l',
+        tints: {m: -0.5, k: -0.7, K: -0.82},
+        left: 6,
+        sink: 18,
         art: [
-            '....yyyy....',
-            '..yy....yy..',
-            '....yyyy....',
-            '............',
+            '..ll............................ll..',
+            '.lmmll.........YYY............llmml.',
+            'lmmmmmll.....YY.....y.......llmmmmml',
+            'lmkkmmmmll..Y........yy...llmmmmkkml',
+            '.mkkkkmmmml..yy........y.lmmmmkkkkm.',
+            '.mkKkkkkmmml...zzz...zz.lmmmkkkkKkm.',
+            '.mkkKkKkkkmm......zzz...mmkkkKkKkkm.',
+            '.lkkkkkKkKkk............kkKkKkkkkkl.',
+            'lmkKmkkKmkkK............KkkmKkkmKkml',
+            'mkkKmkkKmkkK............KkkmKkkmKkkm',
+            'mkkKmkkKmkkK............KkkmKkkmKkkm',
+            'mkkKmkkKmkkK............KkkmKkkmKkkm',
+            'mkkKmkkKmkkK............KkkmKkkmKkkm',
+            'mkkKmkkKmkkK............KkkmKkkmKkkm',
+            'mkkKmkkKmkkK............KkkmKkkm.kkm',
+            'mkkKmkkKmkkK............KkkmK.k..kkm',
+            'mkkKmkkKmkkK............Kkkm.....kkm',
+            'mkk.mkkKmkkK............Kkkm.....kkm',
+            'mkk.mkk.mkkK............Kkkm.....kkm',
+            'mkk.mkk.lkkK............Kkkl.....kkm',
+            'mkk.lk..lkK..............Kkl.....kkm',
+            'mkk.l....l................l......kkm',
+            'lk................................kl',
+            'l..................................l',
+            '....................................',
+            '....................................',
         ],
+        // Now and then it loses a feather, from its torn wing.
+        frames: [
+            [[31, 16, 'l'], [31, 17, 'm']],
+            [[30, 18, 'l'], [31, 19, 'm']],
+            [[30, 20, 'l'], [30, 21, 'm']],
+            [[31, 22, 'l'], [30, 23, 'm']],
+            [[30, 25, 'm'], [31, 25, 'l']],
+        ],
+        every: 3,
+        rest: 70,
+        // While Claude works, its halo remembers how to shine.
+        twinkle: {Y: 'w', y: 'Y', z: 'y'},
+    },
+    samurai: {
+        name: 'Samurai',
+        price: 1800,
+        on: 'head',
+        colors: {
+            Y: GOLD_LIT, y: GOLD, z: GOLD_DARK, w: WHITE,
+            L: [0.56, 0.59, 0.70],      // dark steel
+            d: [0.36, 0.38, 0.48],
+            k: [0.24, 0.25, 0.34],
+            K: [0.14, 0.15, 0.21],
+            r: [0.84, 0.18, 0.20],      // the cords its plates are laced with
+        },
+        accent: 'r',
+        tints: {R: 0.3, q: -0.3},
+        sink: 6,
+        art: [
+            '..Yy................zy..',
+            '...Yy..............zy...',
+            '...YYy...LLLddd...zyy...',
+            '....YYyLLddddddkkzyy....',
+            '.....YYyLddLdddkzyy.....',
+            '.....LYYyddwdddzyyK.....',
+            '....LLLYYyzYyzzyykKK....',
+            '....LLLLYYYYyyyykkKK....',
+            '...zYYYYYYYYyyyyyyyzz...',
+            '.LdkK..............KKkd.',
+            'rRrrq..............qrrRr',
+            'LLddk..............Kkkdd',
+            'rRrq................qrRr',
+            'Lddk................Kkkd',
+        ],
+        // A glint runs up its crest now and then.
+        frames: [
+            [[7, 5, 'w'], [6, 4, 'w']],
+            [[5, 3, 'w'], [4, 2, 'w']],
+            [[3, 1, 'w'], [2, 0, 'w']],
+        ],
+        every: 2,
+        rest: 46,
+    },
+    necroStaff: {
+        name: 'Necromancer',
+        price: 1200,
+        on: 'hand',
+        colors: {
+            B: [0.93, 0.91, 0.82],      // bone
+            b: [0.74, 0.71, 0.62],
+            c: [0.45, 0.42, 0.40],
+            N: [0.45, 0.36, 0.42],      // old dark wood
+            n: [0.29, 0.22, 0.28],
+            v: [0.17, 0.13, 0.18],
+            g: [0.38, 0.95, 0.48],      // what glows in its skull
+            w: WHITE,
+        },
+        accent: 'g',
+        tints: {G: 0.5, h: -0.35},
+        x: 20,
+        grip: 14,
+        planted: true,
+        twinkle: {g: 'w'},
+        art: [
+            '.......',
+            '.BBBBb.',
+            'BBBBBbb',
+            'BggBggb',
+            'BggBggb',
+            'BBBcBbb',
+            '.BbBbB.',
+            '.cbcbc.',
+            '..bNnb.',
+            '...Nn..',
+            '..nNn..',
+            '...Nnv.',
+            '...Nn..',
+            '...Nn..',
+            '..NNn..',
+            '...Nnv.',
+            '...Nn..',
+            '...Nn..',
+            '...Nn..',
+            '..nNn..',
+            '...Nnv.',
+            '...Nn..',
+            '...Nn..',
+            '...nv..',
+        ],
+        // Something leaves the skull now and then, and rises.
+        frames: [
+            [[1, 3, 'G'], [4, 3, 'G']],
+            [[1, 3, 'w'], [2, 3, 'G'], [4, 3, 'w'], [5, 3, 'G'], [3, 0, 'h']],
+            [[1, 3, 'G'], [4, 3, 'G'], [4, 0, 'g']],
+            [[5, 0, 'h']],
+        ],
+        every: 3,
+        rest: 30,
+    },
+    demon: {
+        name: 'Demon',
+        price: 2200,
+        on: 'back',
+        colors: {
+            r: [0.80, 0.16, 0.19],      // the skin of its wings, and its tail
+            b: [0.50, 0.14, 0.20],      // their bones
+            B: [0.93, 0.42, 0.40],
+        },
+        accent: 'r',
+        tints: {R: 0.28, q: -0.5, h: -0.25, H: 0.45},
+        left: 6,
+        sink: 18,
+        art: [
+            '....................................',
+            '....................................',
+            '..b.......H..............H.......b..',
+            '.bB.......Hh............hH.......Bb.',
+            '.BBbb.....Hhq..........qhH.....bbBB.',
+            'bRrBBbb....Hhq........qhH....bbBBrRb',
+            'bRRrqBBbb..hhhq......qhhh..bbBBqrRRb',
+            'bRrRrqqBBb..hhqq....qqhh..bBBqqrRrRb',
+            'bRrrRrqqqBb..............bBqqqrRrrRb',
+            'bRrqrRrqqqBb............bBqqqrRrqrRb',
+            'bRrqqrRrqqqq............qqqqrRrqqrRb',
+            'brqqqqrRrqqq............qqqrRrqqqqrb',
+            '.rq.qqqrRqqq............qqqRrqqq.qr.',
+            '.r...qqqrRqq............qqRrqqq...r.',
+            '......qq.rRq............qRr.qq......',
+            '.........qrq............qrq.........',
+            '.................................R..',
+            '................................Rrq.',
+            '...............................rRr..',
+            '................................r...',
+            '................................r...',
+            '..........................q.....r...',
+            '...........................r...r....',
+            '............................rrR.....',
+            '....................................',
+            '....................................',
+        ],
+        // Its tail flicks.
+        frames: [
+            [[33, 16, '.'], [32, 17, '.'], [33, 17, '.'], [34, 17, '.'], [31, 18, '.'], [32, 18, '.'],
+                [33, 18, '.'], [32, 19, '.'],
+                [33, 19, 'r'], [34, 18, 'r'], [33, 17, 'r'], [34, 17, 'R'], [35, 17, 'r'], [34, 16, 'R'],
+                [35, 16, 'q'], [35, 15, 'R']],
+        ],
+        every: 3,
+        rest: 26,
     },
 };
 
@@ -645,44 +1279,28 @@ export function isOwned(name, unlocked = []) {
     return Boolean(prop) && (!prop.price || unlocked.includes(name));
 }
 
-/* A coin, for the menu and the settings window. */
-export const COIN = {
-    colors: {
-        y: GOLD,
-        w: [1.000, 0.925, 0.616],   // shine
-        d: [0.769, 0.561, 0.176],   // shade
-    },
-    art: [
-        '.yyyy.',
-        'ywwyyd',
-        'ywyydd',
-        'yyyydd',
-        'yyyddd',
-        '.dddd.',
-    ],
-};
-
-// Paints a small picture that is made of letters, like the ones above.
-// `cell` is the size of one square.
-export function drawArt(cr, picture, x, y, cell) {
-    cr.setAntialias(Cairo.Antialias.NONE);
-    for (const letter of Object.keys(picture.colors)) {
-        picture.art.forEach((row, r) => {
-            for (let c = 0; c < row.length; c++) {
-                if (row[c] === letter)
-                    cr.rectangle(x + c * cell, y + r * cell, cell, cell);
-            }
-        });
-        cr.setSourceRGB(...picture.colors[letter]);
-        cr.fill();
-    }
+/* A coin that spins, for the menu and the settings window. It is a film
+ * (films/coin.js, made from the "Coin spin" of pixelfx). The coin itself is
+ * 8 pixels wide; its glow and its sparks reach 8 pixels to each side of its
+ * middle.
+ *   x, y    where the middle of the coin goes, in real pixels
+ *   time    counts up: which of its pictures it is
+ */
+export function drawCoin(cr, x, y, px, time = 0) {
+    paintFilm(cr, COIN_FILM, time, x, y, px);
 }
+
+// How many pictures it has, and how many of them it shows in a second.
+export const COIN_STEPS = COIN_FILM.sizes[1].frames.length;
+export const COIN_FPS = COIN_FILM.fps;
 
 /* A design says what a mascot looks like:
  *   prop     a name from PROPS (or null for no prop)
  *   accent   [r, g, b]: the colour of the chat, or null if it has none
  *   blood    its blood stains, if it has any, and
  *   kills    how many mascots have burst next to it (see addBlood)
+ *   away     true while its prop is somewhere else (a magic orb that was
+ *            sent off, see extras.js): the prop is not painted then
  */
 export const PLAIN = {prop: null, accent: null};
 
@@ -691,174 +1309,168 @@ export function twinkles(design) {
     return Boolean(PROPS[design.prop]?.twinkle);
 }
 
-// Does this design move by itself all the time (a magic orb, dripping blood)?
-// Then its picture needs `time` in the pose, and a new one for every step.
-export function animated(design) {
-    return Boolean(PROPS[design.prop]?.magic) || (design.kills ?? 0) >= DRIPS_FROM;
+// How many pictures a prop has, the first being its art.
+function propPictures(prop) {
+    if (prop.wave)
+        return prop.wave.steps;
+    return 1 + (prop.frames?.length ?? 0);
 }
 
-function propCols(prop) {
-    return prop.size?.[0] ?? prop.art[0].length;
+// Which of them is seen after `time` steps: its art for a while (see
+// `rest`), then the others in turn.
+function propStep(prop, time) {
+    const count = propPictures(prop);
+    if (count <= 1)
+        return 0;
+    const every = prop.every ?? 3;
+    const rest = Math.max(prop.rest ?? 0, every);
+    const t = Math.floor(time) % (rest + (count - 1) * every);
+    return t < rest ? 0 : 1 + Math.floor((t - rest) / every);
+}
+
+// Does this design move by itself (a magic orb, a flame, dripping blood)?
+// Then its picture needs `time` in the pose.
+export function animated(design) {
+    const prop = PROPS[design.prop];
+    return Boolean(prop?.magic) || (design.kills ?? 0) >= DRIPS_FROM ||
+        (Boolean(prop) && propPictures(prop) > 1);
+}
+
+// A number that is another one whenever such a design looks different: a
+// new picture is only needed then. (Most props rest most of the time.)
+export function pictureStep(design, time) {
+    const prop = design.away ? null : PROPS[design.prop];
+    if (prop?.magic || (design.kills ?? 0) >= DRIPS_FROM)
+        return time;
+    return prop ? propStep(prop, time) : 0;
+}
+
+// The pictures of the props that were worked out already.
+const propRows = new Map();
+
+// Picture n of a prop, as a list of rows of letters.
+function propPicture(name, n) {
+    const key = `${name}/${n}`;
+    let rows = propRows.get(key);
+    if (!rows) {
+        const prop = PROPS[name];
+        const frame = n > 0 && !prop.wave ? prop.frames[n - 1] : null;
+        if (prop.wave) {
+            const {swing, wave, steps, shades} = prop.wave;
+            rows = waved(prop.art, shades, swing, wave, n, steps);
+        } else if (typeof frame?.[0] === 'string') {
+            rows = frame;
+        } else {
+            // (Only what is different from the art.)
+            rows = prop.art.map(row => [...row]);
+            for (const [x, y, letter] of frame ?? [])
+                rows[y][x] = letter;
+        }
+        propRows.set(key, rows);
+    }
+    return rows;
+}
+
+// How big a prop is, in pixels: [width, height]. (A cloth that waves needs
+// room above it.)
+function propSize(prop) {
+    return prop.size ?? [prop.art[0].length, prop.art.length + (prop.wave?.swing ?? 0)];
+}
+
+// How far the body of a design is from the left edge of its drawing
+// surface, in pixels: 0, but for a look that reaches out to the left.
+export function bodyLeft(design) {
+    const prop = PROPS[design.prop];
+    return prop?.on === 'back' ? prop.left : 0;
 }
 
 // How big the drawing surface of a design has to be, in pixels.
 export function canvasSize(design) {
     const prop = PROPS[design.prop];
-    const cols = prop?.on === 'hand'
-        ? Math.max(COLS, prop.col + propCols(prop)) : COLS;
+    let width = BODY.width;
+    if (prop?.on === 'hand')
+        width = Math.max(width, prop.x + propSize(prop)[0]);
+    else if (prop?.on === 'back')
+        width = Math.max(prop.left + width, propSize(prop)[0]);
     return {
-        cols,
-        width: cols * CELL,
+        // (Whole squares, so a mascot that is mirrored stays on them.)
+        width: Math.ceil(width / CELL) * CELL,
         height: (ROWS_ABOVE + ROWS + ROWS_BELOW) * CELL,
     };
 }
 
-function fraction(x) {
-    return x - Math.floor(x);
-}
-
-/* The magic orb: a ball of light you can half see through. It glows from
- * its middle, light winds around inside it, it has a glow around it, sparks
- * circle it and now and then a star twinkles next to it. It floats up and
- * down. All of it moves with `pose.time`, and faster while Claude works
- * (`pose.busy`, `pose.spin`).
+/* The magic orb: a ball of light with a whirl inside, rings around it like
+ * an atom, and sparks. It is a film (films/orb.js, made from the "Arcane
+ * orb" of pixelfx), turned into the colour of the chat. It floats up and
+ * down, and it turns faster while Claude works (`pose.spin`).
  *   x0, y0   the top left corner of its room, in pixels
  *   base     its colour
+ *   fine     true: on a screen with small pixels, where it can be finer
  */
-const ORB_ROOM = 12;            // pixels, wide and high
-const ORB_RADIUS = 4.4;
-const ORB_GLOW = 2;             // how far the glow reaches beyond the ball
-// Where a star can twinkle, in its room.
-const ORB_STARS = [[1, 2], [10, 9], [9, 1], [2, 10], [10, 4], [1, 6], [6, 10]];
-const ORB_STAR_EVERY = 11;      // steps from one star to the next
-
-function orbParts(add, x0, y0, pose, base) {
+function orbParts(add, x0, y0, pose, base, fine) {
     const time = pose.time ?? 0;
-    const busy = Boolean(pose.busy);
-    const turned = (pose.spin ?? time) * 0.03;          // in turns
-    const breath = 0.5 + 0.5 * Math.sin(time * 0.3);
-    const middle = ORB_ROOM / 2;
-
-    // From its dark edge to its white middle; the edge is the most
-    // see-through.
-    const shades = [
-        [base.map(v => v * 0.42), 0.5],
-        [base.map(v => v * 0.72), 0.6],
-        [base, 0.74],
-        [base.map(v => v + (1 - v) * 0.4), 0.86],
-        [base.map(v => v + (1 - v) * 0.75), 0.94],
-        [WHITE, 1],
-    ];
-    const light = shades[3][0];
-    const pale = shades[4][0];
-
     y0 = Math.max(0, y0 + Math.round(1.2 * Math.sin(time * 0.17)));
-
-    // The sparks that circle it. Those on the far side are painted first,
-    // so they shine through it.
-    const sparks = busy ? 3 : 2;
-    const spark = far => {
-        for (let i = 0; i < sparks; i++) {
-            for (const [behind, alpha] of [[0.05, 0.35], [0, 0.95]]) {
-                const turn = (pose.spin ?? time) * 0.021 + i / sparks - behind;
-                const angle = turn * 2 * Math.PI;
-                if (Math.sin(angle) < 0 !== far)
-                    continue;
-                const dx = 5.3 * Math.cos(angle);
-                const x = Math.floor(middle + dx);
-                const y = Math.floor(middle + 1.9 * Math.sin(angle) - 0.4 * dx);
-                if (x >= 0 && x < ORB_ROOM && y >= 0 && y < ORB_ROOM)
-                    add(x0 + x, y0 + y, 1, 1, alpha > 0.5 ? WHITE : pale, alpha);
-            }
-        }
-    };
-    spark(true);
-
-    for (let y = 0; y < ORB_ROOM; y++) {
-        for (let x = 0; x < ORB_ROOM; x++) {
-            const dx = x + 0.5 - middle;
-            const dy = y + 0.5 - middle;
-            const r = Math.hypot(dx, dy);
-            if (r > ORB_RADIUS + ORB_GLOW)
-                continue;
-
-            if (r > ORB_RADIUS) {
-                // The glow: weaker the further out, and it breathes.
-                const fade = 1 - (r - ORB_RADIUS) / ORB_GLOW;
-                add(x0 + x, y0 + y, 1, 1, light,
-                    (busy ? 0.62 : 0.46) * fade * (0.55 + 0.45 * breath));
-                continue;
-            }
-
-            // Inside: brightest in the middle, and two arms of light that
-            // wind around it.
-            const depth = 1 - r / ORB_RADIUS;
-            const turn = Math.atan2(dy, dx) / (2 * Math.PI);
-            const arm = 0.5 + 0.5 * Math.cos(2 * Math.PI * (turn * 2 + r * 0.2 - turned));
-            const lit = 0.13 + 0.52 * depth +
-                0.34 * arm * Math.sin(Math.PI * Math.min(1, r / ORB_RADIUS + 0.12)) +
-                0.3 * Math.max(0, 1 - r / 1.7) +
-                (busy ? 0.16 : 0.08) * breath;
-            const [colour, alpha] = shades[Math.max(0, Math.min(5, Math.floor(lit * 6)))];
-            add(x0 + x, y0 + y, 1, 1, colour, alpha);
-        }
-    }
-
-    // A glint on it, and the sparks on the near side.
-    add(x0 + 3, y0 + 3, 1, 1, WHITE, 0.8);
-    spark(false);
-
-    // A star twinkles next to it: a dot, a small cross, a dot, gone.
-    const stars = busy ? 2 : 1;
-    for (let i = 0; i < stars; i++) {
-        const clock = time + i * 5;
-        const step = clock % ORB_STAR_EVERY;
-        if (step > 3)
-            continue;
-        const [x, y] = ORB_STARS[(Math.floor(clock / ORB_STAR_EVERY) * 3 + i * 2) %
-            ORB_STARS.length];
-        add(x0 + x, y0 + y, 1, 1, WHITE, step === 0 || step === 3 ? 0.7 : 1);
-        if (step === 1 || step === 2) {
-            for (const [sx, sy] of [[-1, 0], [1, 0], [0, -1], [0, 1]])
-                add(x0 + x + sx, y0 + y + sy, 1, 1, pale, 0.75);
-        }
-    }
+    filmParts(add, ORB_FILM, x0, y0, pose.spin ?? time, base, fine);
 }
 
-function propParts(add, prop, firstCol, firstRow, top, pose, design) {
-    // A prop never leaves the top of the picture. When the mascot hops high,
-    // the prop is pushed down a little instead (the hat slips over the eyes).
-    top = Math.max(top, -firstRow * CELL);
-    const accent = design.accent;
+// Where the middle of the orb is in its room, in pixels.
+export const ORB_MIDDLE = filmSize(ORB_FILM).map(side => side / 2);
 
+/* The halo: a ring of light that floats over the head, with a glow, and
+ * sparks that light up on it. It is a film too (films/halo.js, made from
+ * the "Halo" of pixelfx), turned into the colour of the chat.
+ *   x0, y0   the top left corner of its room, in pixels
+ */
+function haloParts(add, x0, y0, pose, base, fine) {
+    filmParts(add, HALO_FILM, x0 + (BODY.width - filmSize(HALO_FILM)[0]) / 2, y0,
+        pose.time ?? 0, base, fine);
+}
+
+/* Works out a prop as a list of squares (see spriteParts).
+ *   name     which one (from PROPS)
+ *   x0, y0   where its top left corner goes, in pixels
+ *   floor    nothing of it is painted from this row on: below the feet
+ */
+function propParts(add, name, x0, y0, floor, pose, design, fine) {
+    const prop = PROPS[name];
+    const base = design.accent ?? prop.colors[prop.accent];
     if (prop.magic) {
-        prop.magic(add, firstCol * CELL, top + firstRow * CELL, pose,
-            accent ?? prop.colors[prop.accent]);
+        prop.magic(add, x0, y0, pose, base, fine);
         return;
     }
 
+    // The colour of a letter, and how well it is seen: [[r, g, b], alpha].
+    const colours = new Map();
+    const colourOf = letter => {
+        if (!colours.has(letter)) {
+            const tint = prop.tints?.[letter];
+            let colour = prop.colors[letter];
+            if (letter === prop.accent)
+                colour = base;
+            else if (tint > 0)
+                colour = base.map(v => v + (1 - v) * tint);
+            else if (tint < 0)
+                colour = base.map(v => v * (1 + tint));
+            colours.set(letter, colour ? [colour.slice(0, 3), colour[3] ?? 1] : null);
+        }
+        return colours.get(letter);
+    };
+
     const red = bloodOnProp(design);
-    prop.art.forEach((row, r) => {
-        // Nothing is painted below the feet.
-        if (firstRow + r >= ROWS)
+    propPicture(name, propStep(prop, pose.time ?? 0)).forEach((row, r) => {
+        if (y0 + r < 0 || y0 + r >= floor)
             return;
         for (let c = 0; c < row.length; c++) {
             let letter = row[c];
             if (pose.twinkle && prop.twinkle?.[letter])
                 letter = prop.twinkle[letter];
-            let colour = prop.colors[letter];
-            if (!colour)
+            const found = colourOf(letter);
+            if (!found)
                 continue;
-            const tint = prop.tints?.[letter];
-            if (accent && letter === prop.accent)
-                colour = accent;
-            else if (accent && tint > 0)
-                colour = accent.map(v => v + (1 - v) * tint);
-            else if (accent && tint < 0)
-                colour = accent.map(v => v * (1 + tint));
-            if (red && speck(firstCol + c, r + 40) < red)
-                colour = BLOOD[speck(c, r) < 60 ? 0 : 1];
-            add((firstCol + c) * CELL, top + (firstRow + r) * CELL, CELL, CELL, colour);
+            let [colour, alpha] = found;
+            if (red && speck(x0 + c, r + 40) < red)
+                [colour, alpha] = [BLOOD[speck(c, r) < 60 ? 0 : 1], 1];
+            add(x0 + c, y0 + r, 1, 1, colour, alpha);
         }
     });
 }
@@ -877,15 +1489,29 @@ function propParts(add, prop, firstCol, firstRow, top, pose, design) {
  *                       spin: the same, but faster while Claude works (busy)
  *   colors      {body: [r, g, b], eye: [r, g, b]}  (each 0..1)
  *   design      {prop, accent, blood, kills}
+ *   fine        true: for a screen with small pixels (200 %). A prop that
+ *               is a film has finer pictures for that.
  */
-function spriteParts(pose, colors, design) {
+function spriteParts(pose, colors, design, fine = false) {
     const parts = [];
-    const add = (x, y, w, h, colour, alpha = 1) => parts.push([x, y, w, h, colour, alpha]);
+    // (Everything is measured from the left edge of the body.)
+    const left = bodyLeft(design);
+    const add = (x, y, w, h, colour, alpha = 1) =>
+        parts.push([left + x, y, w, h, colour, alpha]);
 
     const frame = FRAMES[pose.frame] ? pose.frame : 'stand';
     const rows = FRAMES[frame];
     const head = headRow(rows);
     const top = ROWS_ABOVE * CELL - (pose.lift ?? 0) * CELL / 2;
+
+    // What it has on its back is behind it. It goes up with a mascot that
+    // hops, out of the picture: that is where the top bar ends.
+    const prop = design.away ? null : PROPS[design.prop];
+    if (prop?.on === 'back') {
+        propParts(add, design.prop, -prop.left,
+            top + head * CELL + (prop.sink ?? 0) - propSize(prop)[1],
+            top + ROWS * CELL, pose, design, fine);
+    }
 
     // Body: every filled square, eyes included (they are painted on top).
     for (let r = 0; r < ROWS; r++) {
@@ -918,17 +1544,24 @@ function spriteParts(pose, colors, design) {
         }
     }
 
-    // The prop goes on top.
-    const prop = PROPS[design.prop];
-    if (prop?.on === 'head') {
-        const firstRow = head + (prop.sink ?? 0) - prop.art.length;
-        propParts(add, prop, 0, firstRow, top, pose, design);
-    } else if (prop?.on === 'hand') {
-        const hand = prop.planted ? HAND_ROW.stand : HAND_ROW[frame];
-        // A long thing does not sink into the floor when the mascot lies
-        // down: it rests on it.
-        const firstRow = Math.min(hand - prop.grip, ROWS - (prop.size?.[1] ?? prop.art.length));
-        propParts(add, prop, prop.col, firstRow, top, pose, design);
+    // A hat, or what it holds, goes on top. `first` is where its top row
+    // is, in pixels below the top of the body.
+    if (prop && prop.on !== 'back') {
+        const tall = propSize(prop)[1];
+        let first;
+        if (prop.on === 'head') {
+            first = head * CELL + (prop.sink ?? 0) - tall;
+        } else {
+            const hand = (prop.planted ? HAND_ROW.stand : HAND_ROW[frame]) * CELL;
+            // A long thing does not sink into the floor when the mascot
+            // lies down: it rests on it.
+            first = Math.min(hand - prop.grip - (prop.wave?.swing ?? 0), ROWS * CELL - tall);
+        }
+        // A prop never leaves the top of the picture. When the mascot hops
+        // high, the prop is pushed down a little instead (the hat slips
+        // over the eyes).
+        propParts(add, design.prop, prop.on === 'head' ? 0 : prop.x, Math.max(0, top + first),
+            top + ROWS * CELL, pose, design, fine);
     }
 
     // Blood that drips off it.
@@ -936,13 +1569,9 @@ function spriteParts(pose, colors, design) {
     return parts;
 }
 
-/* Draws one picture.
- *   cr          the drawing context
- *   width/height  size of the drawing surface (see canvasSize)
- *   pose, colors, design   see spriteParts
- */
-export function drawSprite(cr, width, _height, pose, colors, design = PLAIN) {
-    const px = width / canvasSize(design).width;
+// Paints a list of squares (see spriteParts). `left` and `top` shift all of
+// it, in real pixels.
+function paintParts(cr, parts, px, left = 0, top = 0) {
     cr.setAntialias(Cairo.Antialias.NONE);
 
     // Squares of one colour that follow each other are painted in one go.
@@ -954,21 +1583,45 @@ export function drawSprite(cr, width, _height, pose, colors, design = PLAIN) {
             cr.fill();
         }
     };
-    for (const part of spriteParts(pose, colors, design)) {
+    for (const part of parts) {
         if (part[4] !== colour || part[5] !== alpha) {
             paint();
             colour = part[4];
             alpha = part[5];
         }
-        cr.rectangle(part[0] * px, part[1] * px, part[2] * px, part[3] * px);
+        cr.rectangle(left + part[0] * px, top + part[1] * px, part[2] * px, part[3] * px);
     }
     paint();
+}
+
+/* Draws one picture.
+ *   cr          the drawing context
+ *   width/height  size of the drawing surface (see canvasSize)
+ *   pose, colors, design   see spriteParts
+ */
+export function drawSprite(cr, width, _height, pose, colors, design = PLAIN) {
+    const px = width / canvasSize(design).width;
+    paintParts(cr, spriteParts(pose, colors, design, isFine(cr, px)), px);
+}
+
+/* Draws a magic orb by itself, for one that flies (see extras.js).
+ *   left, top   the top left corner of its room, in real pixels
+ *   pose        {time, spin, busy}, see orbParts
+ *   colour      its glow
+ */
+export function drawOrb(cr, left, top, px, pose, colour) {
+    const parts = [];
+    orbParts((x, y, w, h, c, alpha = 1) => parts.push([x, y, w, h, c, alpha]),
+        0, 0, pose, colour, isFine(cr, px));
+    paintParts(cr, parts, px, left, top);
 }
 
 /* The same picture as a grid of pixels, for whoever wants to bend it (the
  * portal twists a mascot on its way out, see effects.js):
  *   {width, height, data}   data: red, green, blue, alpha (each 0..1) for
  *                           every pixel, row after row
+ *   left                    how far its body is from the left edge (see
+ *                           bodyLeft)
  */
 export function spriteGrid(pose, colors, design = PLAIN) {
     const {width, height} = canvasSize(design);
@@ -989,5 +1642,5 @@ export function spriteGrid(pose, colors, design = PLAIN) {
             }
         }
     }
-    return {width, height, data};
+    return {width, height, data, left: bodyLeft(design)};
 }
