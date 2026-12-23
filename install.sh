@@ -10,7 +10,9 @@
 #      and prepares its settings
 #   2. adds the status hooks to Claude Code's settings.json (a backup of the
 #      file is made first; your other settings and hooks are left alone)
-#   3. switches the extension on
+#   3. copies a small helper into Claude Code's folder "skills" that says how
+#      much of your usage limits is used up (for the title bar)
+#   4. switches the extension on
 #
 # It never needs sudo. Run ./uninstall.sh to undo all of it.
 
@@ -106,7 +108,10 @@ events='[
   {"event": "PreToolUse", "matcher": "AskUserQuestion|ExitPlanMode"},
   {"event": "PostToolUse"},
   {"event": "PostToolUseFailure"},
+  {"event": "PermissionRequest"},
   {"event": "Notification"},
+  {"event": "SubagentStart"},
+  {"event": "SubagentStop"},
   {"event": "Stop"},
   {"event": "StopFailure"},
   {"event": "SessionEnd"}
@@ -164,7 +169,22 @@ else
     ok "Claude Code hooks set up in $settings"
 fi
 
-# ---- 3. switch the extension on -------------------------------------------
+# ---- 3. the usage helper ---------------------------------------------------
+
+# A small plugin that tells the mascots how much of the usage limits is used
+# up. Claude Code loads what is in this folder by itself. (A folder of that
+# name that is not ours is left alone.)
+helper="$claude_dir/skills/mascots-usage"
+if [ -e "$helper" ] && ! grep -qs 'Claude Mascots' "$helper/.claude-plugin/plugin.json"; then
+    warn "$helper is something else, so the usage helper was not installed."
+else
+    mkdir -p "$claude_dir/skills"
+    rm -rf "$helper"
+    cp -r "$src/hooks/usage-helper" "$helper"
+    ok "usage helper copied to $helper"
+fi
+
+# ---- 4. switch the extension on -------------------------------------------
 
 # Changes one of GNOME's lists of extensions. $1: the list, $2: what to do.
 edit_list() {

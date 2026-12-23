@@ -20,6 +20,27 @@
     font-size: 10pt;
 }
 
+/* (The king and all who work for him: a line for each.) */
+.claude-mascot-tip.list {
+    text-align: left;
+    border-radius: 12px;
+    padding: 8px 14px;
+}
+
+/* The short name next to a helper agent. */
+.claude-mascot-tag {
+    font-size: 8.5pt;
+    font-weight: normal;
+    max-width: 92px;
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.claude-mascot-tag.done,
+.claude-mascot-tag.waiting {
+    font-weight: bold;
+    color: rgba(255, 255, 255, 1);
+}
+
 /* The looks in the menu of a mascot: tiles side by side. The one the mascot
    wears has a frame (in the orange of Claude). */
 .claude-mascot-look {

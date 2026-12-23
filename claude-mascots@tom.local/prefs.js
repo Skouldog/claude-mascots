@@ -6,18 +6,19 @@
  * Four pages:
  *   Sounds       on or off, which sound for "finished", which for "needs
  *                you" and which for a mascot that bursts, and how loud
- *   Looks        your coins, the looks the coins unlock and the looks you
- *                have, as tiles side by side, and the folders that keep a
- *                look of their own
+ *   Looks        your coins and the chests they open, the looks that can be
+ *                in one (in colour: you have it) and the free ones, as tiles
+ *                side by side, and the folders that keep a look of their own
  *   Animations   how a mascot turns up (tiles to choose from, each shows
  *                what it looks like), what happens when its window is
- *                closed, and the extras (graves and their weather, shots
- *                from afar, ball and chain)
+ *                closed, and the extras (dust, graves and their weather,
+ *                ball and chain)
  *   Mascots      one mascot for every window, or one for every chat (for
  *                the Claude app), and whether a window with a Claude in it
  *                takes the colour of its chat
  */
 import Adw from 'gi://Adw';
+import Cairo from 'cairo';
 import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -28,10 +29,17 @@ import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/ex
 
 import {DOT, PORTAL, drawDot, drawEmerging, drawPortal} from './effects.js';
 import {WEATHER} from './weather.js';
-import {coinsEarned, coinsFile, coinsLeft, playSound, soundChoices} from './shared.js';
+import {FILM, drawChest, drawFilm, makeFilm} from './chestfilm.js';
 import {
-    BODY, COIN_FPS, COIN_STEPS, MASCOT_COLORS, PLAIN, PROPS, UNBORN, canvasSize, drawCoin,
-    drawSprite, isOwned, landingPose, spriteGrid,
+    CHEST, IN_CHESTS, TIERS, buyLook, countsKills, isComplete, killsOf, openChest, tierOf,
+} from './chests.js';
+import {COURTS, KINGS} from './court.js';
+import {
+    coinsEarned, coinsFile, coinsLeft, folderColors, playSound, soundChoices,
+} from './shared.js';
+import {
+    BODY, CHAT_COLORS, COIN_FPS, COIN_STEPS, MASCOT_COLORS, PLAIN, PROPS, UNBORN, canvasSize,
+    drawCoin, drawSprite, isOwned, landingPose, spriteGrid,
 } from './sprites.js';
 
 const WINDOW_SIZE = [940, 820];         // room for eight looks side by side, and four rows
@@ -44,6 +52,8 @@ const STILL = {frame: 'stand', lift: 0, eyesClosed: false, look: 0, twinkle: fal
 const STEP_MS = 110;                    // the mascots move this often, as in the top bar
 const COIN_ROOM = 40;                   // the room of the coin
 const COIN_ZOOM = 4;                    // and how big the coin is painted in it
+const FILM_ZOOM = 3;                    // the film of a chest
+const SKIPS_FROM = 0.6;                 // seconds: a click before that is the second half of a double click
 
 // How a mascot can turn up: what the setting is called, what the tile
 // says, and what it says when the mouse rests on it.
@@ -69,8 +79,15 @@ const SPAWN = {
 const CSS = `
 .claude-mascots-grid > flowboxchild { padding: 0; }
 .claude-mascots-tile { padding: 5px 5px 8px; border-radius: 12px; }
+.claude-mascots-look { padding: 0; min-width: 0; min-height: 0; border-radius: 12px; font-weight: normal; }
+.claude-mascots-look .claude-mascots-tile { background: none; box-shadow: none; }
+.claude-mascots-look.missing label { opacity: 0.6; }
+.claude-mascots-chest { padding: 18px; border-radius: 14px; }
+.claude-mascots-film { background: #131313; }
 .claude-mascots-choice { padding: 8px 8px 6px; border-radius: 14px; }
 .claude-mascots-choice:checked { box-shadow: inset 0 0 0 2px @accent_bg_color; }
+.claude-mascots-color { padding: 5px; min-width: 0; min-height: 0; border-radius: 99px; }
+.claude-mascots-color:checked { box-shadow: inset 0 0 0 2px @accent_bg_color; }
 `;
 
 function roundTile(cr, width, height, radius = 8) {
@@ -81,6 +98,18 @@ function roundTile(cr, width, height, radius = 8) {
     cr.closePath();
     cr.setSourceRGB(...TILE_COLOR);
     cr.fill();
+}
+
+// A round spot of one colour.
+function colorDot(rgb) {
+    const area = new Gtk.DrawingArea({content_width: 16, content_height: 16});
+    area.set_draw_func((_area, cr, width, height) => {
+        cr.arc(width / 2, height / 2, width / 2 - 1, 0, 2 * Math.PI);
+        cr.setSourceRGB(...rgb);
+        cr.fill();
+        cr.$dispose();
+    });
+    return area;
 }
 
 // Calls `step` every so many milliseconds while `widget` can be seen (and
@@ -107,7 +136,8 @@ function whileSeen(widget, ms, step, wanted = () => true) {
 
 /* A mascot with one look, on a dark tile like the top bar. It stands still;
  * area.setMoving(true) makes it work, as its Claude would (and its prop
- * does what it does then).
+ * does what it does then). area.setMissing(true): you do not have this one
+ * yet, so it is grey until it moves.
  */
 function lookPicture(prop) {
     const design = {prop, accent: null};
@@ -119,9 +149,11 @@ function lookPicture(prop) {
         valign: Gtk.Align.CENTER,
     });
     let moving = false;
+    let missing = false;
     let n = 0;
     area.set_draw_func((_area, cr, width, height) => {
         roundTile(cr, width, height);
+        cr.save();
         cr.translate(Math.round((width - size.width * ZOOM) / 2), TILE_PAD);
         const pose = moving ? {
             ...STILL,
@@ -132,6 +164,18 @@ function lookPicture(prop) {
             busy: true,
         } : STILL;
         drawSprite(cr, size.width * ZOOM, size.height * ZOOM, pose, MASCOT_COLORS, design);
+        cr.restore();
+        if (missing && !moving) {
+            // (Not up to the edge: the corners are round.)
+            cr.rectangle(2, 2, width - 4, height - 4);
+            cr.clip();
+            cr.setOperator(Cairo.Operator.HSL_SATURATION);
+            cr.setSourceRGB(0.5, 0.5, 0.5);
+            cr.paint();
+            cr.setOperator(Cairo.Operator.OVER);
+            cr.setSourceRGBA(...TILE_COLOR, 0.55);
+            cr.paint();
+        }
         cr.$dispose();
     });
     const check = whileSeen(area, STEP_MS, () => {
@@ -142,6 +186,10 @@ function lookPicture(prop) {
         moving = on;
         n = 0;
         check();
+        area.queue_draw();
+    };
+    area.setMissing = on => {
+        missing = on;
         area.queue_draw();
     };
     return area;
@@ -159,6 +207,7 @@ function lookTile(name, below = null) {
         valign: Gtk.Align.START,
         css_classes: ['card', 'claude-mascots-tile'],
     });
+    tile.picture = picture;
     tile.append(picture);
     tile.append(new Gtk.Label({
         label: PROPS[name].name,
@@ -238,18 +287,166 @@ function coinPicture() {
     return area;
 }
 
-// A small coin that lies still, for a price.
-function coinIcon() {
+// The chest on the page. It is open while there are enough coins for it:
+// chest.setOpen(true).
+function chestPicture() {
     const area = new Gtk.DrawingArea({
-        content_width: 14,
-        content_height: 18,
+        content_width: 76 * FILM_ZOOM,
+        content_height: 48 * FILM_ZOOM,
         valign: Gtk.Align.CENTER,
     });
+    let open = false;
     area.set_draw_func((_area, cr, width, height) => {
-        drawCoin(cr, width / 2, height / 2, 2, 0);
+        roundTile(cr, width, height);
+        cr.setAntialias(Cairo.Antialias.NONE);
+        cr.scale(FILM_ZOOM, FILM_ZOOM);
+        drawChest(cr, Math.round(width / FILM_ZOOM / 2), 42, open ? 1 : 0, open ? 0.9 : 0, TIERS.common.colour);
         cr.$dispose();
     });
+    area.setOpen = on => {
+        open = on;
+        area.queue_draw();
+    };
     return area;
+}
+
+// How the chances are: one bar, a piece for every tier.
+function chancesBar() {
+    const area = new Gtk.DrawingArea({content_height: 10, hexpand: true});
+    area.set_draw_func((_area, cr, width, height) => {
+        const all = Object.values(TIERS);
+        const sum = all.reduce((n, tier) => n + tier.chance, 0);
+        let x = 0;
+        for (const {chance, colour} of all) {
+            const wide = width * chance / sum;
+            cr.rectangle(x, 0, wide - (x + wide < width - 1 ? 2 : 0), height);
+            cr.setSourceRGB(...colour);
+            cr.fill();
+            x += wide;
+        }
+        cr.$dispose();
+    });
+    const words = new Gtk.Box({spacing: 18});
+    for (const {name, chance, colour} of Object.values(TIERS)) {
+        const one = new Gtk.Box({spacing: 6});
+        one.append(colorDot(colour));
+        one.append(new Gtk.Label({label: `${name} ${chance} %`}));
+        words.append(one);
+    }
+    const box = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 8});
+    box.append(area);
+    box.append(words);
+    return box;
+}
+
+const hexOf = colour => `#${colour.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`;
+
+// What was in a chest, in words.
+function foundText({tier, isNew, back}) {
+    const {name, counts} = TIERS[tier];
+    return isNew ? `${name} · new${counts ? ' · counts its kills' : ''}`
+        : `${name} · you have it already · ${coinsText(back)} back`;
+}
+
+/* The window in which a chest opens.
+ *   next()        opens a chest: what openChest() returns
+ *   canOpen()     true if there are coins for another one
+ *   shown(found, early)   everyone can see now what it is, or the window was
+ *                 closed before that (`early`)
+ *   closed()      it is gone
+ */
+function chestDialog({next, canOpen, shown, closed}) {
+    const area = new Gtk.DrawingArea({
+        content_width: FILM.width * FILM_ZOOM,
+        content_height: FILM.height * FILM_ZOOM,
+        halign: Gtk.Align.CENTER,
+        css_classes: ['claude-mascots-film'],
+    });
+    const title = new Gtk.Label({css_classes: ['title-1'], margin_top: 18});
+    const words = new Gtk.Label({use_markup: true, margin_top: 4});
+    const again = new Gtk.Button({
+        label: `Open another · ${CHEST.price}`, css_classes: ['pill', 'suggested-action'],
+    });
+    const done = new Gtk.Button({label: 'Done', css_classes: ['pill']});
+    const buttons = new Gtk.Box({
+        spacing: 12, halign: Gtk.Align.CENTER, margin_top: 18, margin_bottom: 24,
+    });
+    buttons.append(again);
+    buttons.append(done);
+    const box = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL});
+    for (const part of [area, title, words, buttons])
+        box.append(part);
+    const dialog = new Adw.Dialog({title: 'Chest', child: box, follows_content_size: true});
+
+    let film = null;
+    let began = 0;              // on the clock of the window, in seconds
+    let time = 0;
+    let isShown = true;
+    const show = () => {
+        // The room for the words and the buttons is always there, so
+        // nothing jumps.
+        const {name, tier} = film.found;
+        title.label = isShown ? PROPS[name].name : ' ';
+        words.label = isShown ? `<span foreground="${hexOf(TIERS[tier].colour)}">${foundText(film.found)}</span>`
+            : 'Click to skip';
+        words.opacity = isShown ? 1 : 0.5;
+        buttons.opacity = isShown ? 1 : 0;
+        buttons.sensitive = isShown;
+        again.sensitive = isShown && canOpen();
+    };
+    const start = found => {
+        film = makeFilm(found);
+        const still = !Gtk.Settings.get_default().gtk_enable_animations;
+        began = 0;
+        time = still ? film.seconds : 0;
+        isShown = false;
+        show();
+        area.queue_draw();
+    };
+    area.set_draw_func((_area, cr) => {
+        cr.scale(FILM_ZOOM, FILM_ZOOM);
+        if (film)
+            drawFilm(cr, film, time);
+        cr.$dispose();
+    });
+    area.add_tick_callback((_area, clock) => {
+        const now = clock.get_frame_time() / 1e6;
+        began ||= now - time;
+        time = now - began;
+        if (!isShown && time >= film.shows) {
+            isShown = true;
+            shown(film.found, false);
+            show();
+        }
+        area.queue_draw();
+        return GLib.SOURCE_CONTINUE;
+    });
+    const click = new Gtk.GestureClick();
+    click.connect('pressed', () => {
+        if (!isShown && time > SKIPS_FROM)
+            began -= film.shows - time;
+    });
+    area.add_controller(click);
+
+    again.connect('clicked', () => {
+        const found = isShown ? next() : null;
+        if (found)
+            start(found);
+    });
+    done.connect('clicked', () => dialog.close());
+    dialog.connect('closed', () => {
+        if (!isShown) {
+            isShown = true;
+            shown(film.found, true);
+        }
+        closed();
+    });
+    dialog.start = start;
+    // The coins have changed.
+    dialog.refresh = () => {
+        again.sensitive = isShown && canOpen();
+    };
+    return dialog;
 }
 
 /* The picture of one way to turn up: a mascot does it, again and again,
@@ -347,9 +544,19 @@ function spawnPicture(style) {
     return area;
 }
 
-function coinsText(n) {
-    return n === 1 ? '1 coin' : `${n} coins`;
+// A switch for a setting. What more there is to say comes up when the mouse
+// rests on it, so the page itself stays short.
+function switchRow(settings, key, title, hint) {
+    const row = new Adw.SwitchRow({title, tooltip_text: hint});
+    settings.bind(key, row, 'active', Gio.SettingsBindFlags.DEFAULT);
+    return row;
 }
+
+function coinsText(n) {
+    return n === 1 ? '1 coin' : `${n.toLocaleString('en-US')} coins`;
+}
+
+const killsText = n => (n === 1 ? '1 kill' : `${n.toLocaleString('en-US')} kills`);
 
 export default class ClaudeMascotsPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -526,98 +733,142 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
         });
         widen(page);
 
-        const purse = new Adw.PreferencesGroup();
-        const purseRow = new Adw.ActionRow();
-        purseRow.add_prefix(coinPicture());
-        purse.add(purseRow);
-        page.add(purse);
+        // The chest, and what is in one how often.
+        const chest = chestPicture();
+        const purse = new Gtk.Label({xalign: 0, css_classes: ['title-3']});
+        const earned = new Gtk.Label({xalign: 0, wrap: true, css_classes: ['dim-label']});
+        const open = new Gtk.Button({halign: Gtk.Align.START, css_classes: ['pill', 'suggested-action']});
+        const promise = new Gtk.Label({xalign: 0, wrap: true, css_classes: ['dim-label']});
+        const money = new Gtk.Box({spacing: 10});
+        money.append(coinPicture());
+        const sums = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, valign: Gtk.Align.CENTER});
+        sums.append(purse);
+        sums.append(earned);
+        money.append(sums);
+        const right = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 10, hexpand: true});
+        for (const part of [money, open, promise, chancesBar()])
+            right.append(part);
+        const card = new Gtk.Box({spacing: 20, css_classes: ['card', 'claude-mascots-chest']});
+        card.append(chest);
+        card.append(right);
+        const top = new Adw.PreferencesGroup();
+        top.add(card);
+        page.add(top);
 
-        // What the coins can buy, then what you already have: tiles side
-        // by side, so all of it can be seen at once.
-        const shop = new Adw.PreferencesGroup({
-            title: 'Unlock with coins',
-            description: 'Hold the mouse over a look to see it at work.',
+        // What was in a chest is saved when it is paid for. Until the film
+        // shows it, the page keeps quiet about it.
+        let secret = null;      // what openChest() returned, and `before`: what chests-dry was
+        let dialog = null;
+        const now = () => {
+            const unlocked = settings.get_strv('unlocked');
+            return {
+                coins: coinsLeft(settings) - (secret?.back ?? 0),
+                unlocked: secret?.isNew ? unlocked.filter(name => name !== secret.name) : unlocked,
+                dry: secret?.before ?? settings.get_int('chests-dry'),
+            };
+        };
+        const next = () => {
+            const before = settings.get_int('chests-dry');
+            const found = openChest(settings);
+            if (found)
+                secret = {...found, before};
+            refresh();
+            return found;
+        };
+        const canOpen = () => coinsLeft(settings) >= CHEST.price && !isComplete(settings.get_strv('unlocked'));
+        open.connect('clicked', () => {
+            const found = dialog ? null : next();
+            if (!found)
+                return;
+            dialog = chestDialog({
+                next, canOpen,
+                shown: ({name, ...rest}, early) => {
+                    secret = null;
+                    refresh();
+                    if (early)
+                        window.add_toast(new Adw.Toast({title: `In the chest: ${PROPS[name].name} (${foundText(rest)})`}));
+                },
+                closed: () => {
+                    dialog = null;
+                    refresh();
+                },
+            });
+            refresh();
+            dialog.start(found);
+            dialog.present(window);
         });
-        const mine = new Adw.PreferencesGroup({
-            title: 'Your looks',
-            description: 'A new mascot wears one of these. ' +
+
+        // The looks that can be in one, by tier: in colour if you have it.
+        const inChests = new Adw.PreferencesGroup({
+            title: 'In the chests',
+            description: 'Hold the mouse over a look to see it at work. Grey: you do not have it yet.',
+        });
+        const tiers = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 14});
+        const lastRow = new Gtk.Box({spacing: 24, homogeneous: true});
+        const tiles = [];
+        const counts = [];
+        for (const [tier, {name: tierName, colour}] of Object.entries(TIERS)) {
+            const grid = tileGrid();
+            if (TIERS[tier].once) {
+                grid.max_children_per_line = IN_CHESTS[tier].length;
+                grid.halign = Gtk.Align.START;
+            }
+            for (const name of IN_CHESTS[tier]) {
+                const tile = this._chestLook(settings, window, name);
+                addTile(grid, tile);
+                tiles.push(tile);
+            }
+            const count = new Gtk.Label({use_markup: true, xalign: 0, css_classes: ['heading']});
+            counts.push(({unlocked}) => {
+                const all = IN_CHESTS[tier];
+                count.label = `<span foreground="${hexOf(colour)}">${tierName}</span>` +
+                    `  <span alpha="55%">${all.filter(name => unlocked.includes(name)).length} of ${all.length}</span>`;
+            });
+            const part = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 6});
+            part.append(count);
+            part.append(grid);
+            // The two rarest have few, and share a row.
+            if (TIERS[tier].once)
+                lastRow.append(part);
+            else
+                tiers.append(part);
+        }
+        tiers.append(lastRow);
+        inChests.add(tiers);
+        page.add(inChests);
+
+        const free = new Adw.PreferencesGroup({
+            title: 'Free looks',
+            description: 'A new mascot wears one of the looks you have. ' +
                 'To choose the look of a mascot, right-click it.',
         });
-        const forSale = tileGrid();
-        const owned = tileGrid();
-        shop.add(forSale);
-        mine.add(owned);
-        page.add(shop);
-        page.add(mine);
+        const freeGrid = tileGrid();
+        for (const name of Object.keys(PROPS).filter(look => isOwned(look)))
+            addTile(freeGrid, lookTile(name));
+        free.add(freeGrid);
+        page.add(free);
+        page.add(this._kingsGroup(settings, window));
         page.add(this._folderLooksGroup(settings, window));
+        page.add(this._folderColorsGroup(settings, window));
 
-        // The cheapest first.
-        const names = Object.keys(PROPS).sort((a, b) =>
-            (PROPS[a].price ?? 0) - (PROPS[b].price ?? 0));
-        const tiles = [];
-        for (const name of names) {
-            const prop = PROPS[name];
-            if (isOwned(name, settings.get_strv('unlocked'))) {
-                addTile(owned, lookTile(name));
-                continue;
-            }
-
-            // Its price, on the button that unlocks it.
-            const price = new Gtk.Box({spacing: 5, halign: Gtk.Align.CENTER});
-            price.append(coinIcon());
-            price.append(new Gtk.Label({label: String(prop.price)}));
-            const unlock = new Gtk.Button({child: price, halign: Gtk.Align.CENTER});
-            unlock.connect('clicked', () => this._unlock(settings, window, name));
-
-            // A look that is unlocked while the window is open stays where
-            // it is and gets a tick, so the tiles do not jump. The next
-            // time the window opens, it is under "Your looks".
-            const tick = new Gtk.Image({
-                icon_name: 'object-select-symbolic',
-                halign: Gtk.Align.CENTER,
-                margin_top: 8,
-                margin_bottom: 9,
-                tooltip_text: 'Unlocked',
-            });
-
-            const below = new Gtk.Box({halign: Gtk.Align.CENTER});
-            below.append(unlock);
-            below.append(tick);
-            const tile = lookTile(name, below);
-            addTile(forSale, tile);
-            tiles.push({name, prop, tile, tick, unlock});
-        }
-        shop.visible = tiles.length > 0;
-
-        // Make the page show the coins and what they can buy.
         const refresh = () => {
-            const coins = coinsLeft(settings);
-            const unlocked = settings.get_strv('unlocked');
-            purseRow.title = `You have ${coinsText(coins)}`;
-            // And how many there ever were.
-            const earned = coinsEarned();
-            const spent = earned - coins;
-            purseRow.subtitle = `${coinsText(earned)} collected in all` +
-                `${spent > 0 ? `, ${spent} of them spent on looks` : ''}. ` +
-                'Every message you send to Claude earns one coin.';
-
-            for (const {name, prop, tile, tick, unlock} of tiles) {
-                const isMine = isOwned(name, unlocked);
-                tick.visible = isMine;
-                unlock.visible = !isMine;
-                if (isMine) {
-                    tile.tooltip_text = 'Unlocked. Right-click a mascot to wear it.';
-                    continue;
-                }
-                const enough = coins >= prop.price;
-                tile.tooltip_text = enough ? `Unlock for ${coinsText(prop.price)}`
-                    : `${coinsText(prop.price)} · ${prop.price - coins} more to go`;
-                unlock.sensitive = enough;
-                if (enough)
-                    unlock.add_css_class('suggested-action');
-                else
-                    unlock.remove_css_class('suggested-action');
-            }
+            const state = now();
+            const {coins, unlocked, dry} = state;
+            const complete = isComplete(unlocked);
+            const enough = coins >= CHEST.price;
+            purse.label = `You have ${coinsText(coins)}`;
+            earned.label = `${coinsEarned().toLocaleString('en-US')} collected in all. Messages to Claude earn them, money never does.`;
+            chest.setOpen(enough && !complete);
+            open.label = complete ? 'You have every look' : `Open a chest · ${CHEST.price}`;
+            open.sensitive = enough && !complete && !dialog;
+            const sure = CHEST.sure - dry;
+            promise.label = complete ? 'There is nothing left to find in the chests.'
+                : (enough ? '' : `${coinsText(CHEST.price - coins)} more to go. `) +
+                    (sure === 1 ? 'The next chest is sure to hold a legendary look.'
+                        : `A legendary look is sure within the next ${sure} chests.`);
+            tiles.forEach(tile => tile.refresh(state));
+            counts.forEach(show => show(state));
+            dialog?.refresh();
         };
         refresh();
 
@@ -632,7 +883,7 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
         } catch (e) {
             console.warn(`claude-mascots: cannot watch the coins: ${e}`);
         }
-        const ids = ['unlocked', 'coins-spent'].map(key =>
+        const ids = ['unlocked', 'coins-spent', 'chests-dry', 'kills'].map(key =>
             settings.connect(`changed::${key}`, refresh));
         window.connect('close-request', () => {
             monitor?.cancel();
@@ -653,12 +904,7 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
         });
         widen(page);
 
-        const coming = new Adw.PreferencesGroup({
-            title: 'A new mascot',
-            description: 'What you see when you start Claude in a window: choose one. ' +
-                '(A fallen angel falls out of the sky instead, unless new mascots just ' +
-                'pop up.)',
-        });
+        const coming = new Adw.PreferencesGroup({title: 'New mascot'});
         page.add(coming);
 
         // One tile for every way, each with a picture of it: the one that
@@ -699,145 +945,79 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
         });
         coming.add(choices);
 
-        const going = new Adw.PreferencesGroup({
-            title: 'A closed window',
-            description: 'To clean a mascot, use /clear in its Claude, or ' +
-                'right-click it and choose “Wash off the blood”.',
-        });
-        page.add(going);
-
-        const explode = new Adw.SwitchRow({
-            title: 'The mascot bursts',
-            subtitle: 'The mascot next to it strikes it, and gets blood on it. ' +
-                'The more windows you close, the bloodier it gets: after five ' +
-                'it is bathed in blood and drips. ' +
-                'Off: it just shrinks away, and the blood is gone.',
-        });
-        settings.bind('explode', explode, 'active', Gio.SettingsBindFlags.DEFAULT);
-        going.add(explode);
-
-        page.add(this._extrasGroup(settings));
+        page.add(this._goingGroup(settings, window));
+        page.add(this._longChatsGroup(settings));
         return page;
     }
 
-    // The extras: more of a show, and off until you switch them on.
-    _extrasGroup(settings) {
-        const group = new Adw.PreferencesGroup({
-            title: 'Extras',
-            description: 'More of a show. All of it is off until you switch it on.',
-        });
-        // Graves and shots are about mascots that burst.
-        const needsBursting = row =>
-            settings.bind('explode', row, 'sensitive', Gio.SettingsBindFlags.GET);
-
-        const graves = new Adw.SwitchRow({
-            title: 'Graves',
-            subtitle: 'A mascot that bursts leaves something behind, somewhere in ' +
-                'the bar: a gravestone, a cross, a sword in the ground, a torn banner, ' +
-                'one of the fallen. After a long day the bar is a battlefield. It is ' +
-                'cleared when you log out, or when you switch this off.',
-        });
-        settings.bind('graves', graves, 'active', Gio.SettingsBindFlags.DEFAULT);
-        needsBursting(graves);
-        group.add(graves);
-
-        const weather = new Adw.SwitchRow({
-            title: 'Weather over the graves',
-            subtitle: `From ${WEATHER.fogFrom} graves on, fog drifts over them, thicker ` +
-                `with every grave. From ${WEATHER.rainFrom} on it rains as well, and now ` +
-                'and then there is lightning. On a new grave, rays of light fall ' +
-                'across the bar for a moment.',
-        });
-        settings.bind('weather', weather, 'active', Gio.SettingsBindFlags.DEFAULT);
-        settings.bind('graves', weather, 'sensitive', Gio.SettingsBindFlags.GET);
-        group.add(weather);
+    // What happens when a window is closed. What belongs to a switch is only
+    // there while that switch is on.
+    _goingGroup(settings, window) {
+        const group = new Adw.PreferencesGroup({title: 'Closed window'});
+        group.add(switchRow(settings, 'explode', 'Burst with blood',
+            'Off: the mascot just shrinks away'));
+        const fate = switchRow(settings, 'fate', 'Turn to dust',
+            'When no other mascot is there to kill it');
+        const graves = switchRow(settings, 'graves', 'Graves',
+            'They stay in the bar until you log out');
+        const weather = switchRow(settings, 'weather', 'Weather over the graves',
+            `Fog from ${WEATHER.fogFrom} graves on, rain from ${WEATHER.rainFrom}`);
 
         // How see-through the weather is over the rest of the bar.
-        const through = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5);
-        through.draw_value = true;
-        through.value_pos = Gtk.PositionType.LEFT;
-        through.set_format_value_func((_scale, value) => `${Math.round(value)} %`);
-        through.valign = Gtk.Align.CENTER;
-        through.set_size_request(220, -1);
-        settings.bind('weather-transparency', through.get_adjustment(), 'value',
+        const scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5);
+        scale.draw_value = true;
+        scale.value_pos = Gtk.PositionType.LEFT;
+        scale.set_format_value_func((_scale, value) => `${Math.round(value)} %`);
+        scale.valign = Gtk.Align.CENTER;
+        scale.set_size_request(220, -1);
+        settings.bind('weather-transparency', scale.get_adjustment(), 'value',
             Gio.SettingsBindFlags.DEFAULT);
-        const throughRow = new Adw.ActionRow({
-            title: 'Transparency behind the buttons',
-            subtitle: 'The weather goes on over the whole bar, behind the clock and ' +
-                'the buttons. There it is more see-through, so they stay easy to ' +
-                'read. At 100 % it stays over the graves.',
+        const through = new Adw.ActionRow({
+            title: 'Weather transparency',
+            tooltip_text: 'Behind the clock and the buttons',
         });
-        throughRow.add_suffix(through);
-        const needsWeather = () => {
-            throughRow.sensitive = settings.get_boolean('graves') &&
-                settings.get_boolean('weather');
+        through.add_suffix(scale);
+
+        for (const row of [fate, graves, weather, through])
+            group.add(row);
+
+        const show = () => {
+            const bursts = settings.get_boolean('explode');
+            const buries = bursts && settings.get_boolean('graves');
+            fate.visible = graves.visible = bursts;
+            weather.visible = buries;
+            through.visible = buries && settings.get_boolean('weather');
         };
-        for (const key of ['graves', 'weather']) {
-            const id = settings.connect(`changed::${key}`, needsWeather);
-            throughRow.connect('destroy', () => settings.disconnect(id));
-        }
-        needsWeather();
-        group.add(throughRow);
-
-        const ranged = new Adw.SwitchRow({
-            title: 'Shots from afar',
-            subtitle: 'A mascot is shot from across the bar, if another one has a ' +
-                'look that can do that. This comes first: the mascot next to it only ' +
-                'strikes it when nobody can shoot. Bow and archer hat: an ' +
-                'arrow. Magic staff: a fireball. Wizard hat: a bolt of lightning. Halo ' +
-                'and sun crown: a beam of light. Fallen angel: the same beam, in ' +
-                'violet. Samurai: one cut, right across the bar. Necromancer: bones ' +
-                'come out of the ground and crush it. Demon: fire runs along the ' +
-                'ground to it. Pistol: three bullets. Whip: its ' +
-                'lash. Dark helmet: a laser. Potion: a ball of plasma. Magic orb: the ' +
-                'orb itself. The one that shoots gets blood on it too, from however ' +
-                'far away.',
+        show();
+        const ids = ['explode', 'graves', 'weather'].map(key =>
+            settings.connect(`changed::${key}`, show));
+        window.connect('close-request', () => {
+            ids.forEach(id => settings.disconnect(id));
+            return false;
         });
-        settings.bind('ranged', ranged, 'active', Gio.SettingsBindFlags.DEFAULT);
-        needsBursting(ranged);
-        group.add(ranged);
+        return group;
+    }
 
-        const fate = new Adw.SwitchRow({
-            title: 'Strokes of fate',
-            subtitle: 'A mascot with nobody next to it does not burst by itself. ' +
-                'Lightning comes in from both ends of the top bar and strikes it, ' +
-                'and for a moment one bolt crosses the whole bar. Or it turns to ' +
-                'dust, and the wind carries it off along the bar. If another ' +
-                'mascot could shoot it from afar, fate is still faster one time ' +
-                'in three.',
-        });
-        settings.bind('fate', fate, 'active', Gio.SettingsBindFlags.DEFAULT);
-        needsBursting(fate);
-        group.add(fate);
-
-        const chains = new Adw.SwitchRow({
-            title: 'Ball and chain',
-            subtitle: 'A mascot whose chat has grown long drags a chain and walks ' +
-                'slower. With a very long chat it drags an iron ball as well. Hover ' +
-                'over a mascot to see how long its chat is. /compact and /clear ' +
-                'make a chat short again.',
-        });
-        settings.bind('chains', chains, 'active', Gio.SettingsBindFlags.DEFAULT);
-        group.add(chains);
+    _longChatsGroup(settings) {
+        const group = new Adw.PreferencesGroup({title: 'Long chats'});
+        group.add(switchRow(settings, 'chains', 'Ball and chain',
+            'A mascot with a long chat drags them, and walks slower'));
 
         // From how long a chat on, in thousands of tokens.
-        const lengths = [
-            ['chain-from', 'A chain from'],
-            ['ball-from', 'A ball as well from'],
-        ];
-        for (const [key, title] of lengths) {
+        for (const [key, title] of [
+            ['chain-from', 'Chain from (thousand tokens)'],
+            ['ball-from', 'Ball from (thousand tokens)'],
+        ]) {
             const row = new Adw.SpinRow({
                 title,
-                subtitle: 'thousand tokens',
                 adjustment: new Gtk.Adjustment({
                     lower: 1, upper: 2000, step_increment: 10, page_increment: 100,
                 }),
             });
             settings.bind(key, row.adjustment, 'value', Gio.SettingsBindFlags.DEFAULT);
-            settings.bind('chains', row, 'sensitive', Gio.SettingsBindFlags.GET);
+            settings.bind('chains', row, 'visible', Gio.SettingsBindFlags.GET);
             group.add(row);
         }
-
         return group;
     }
 
@@ -849,41 +1029,173 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
             title: 'Mascots',
             icon_name: 'view-grid-symbolic',
         });
-        const group = new Adw.PreferencesGroup({
-            title: 'Who gets a mascot',
-            description: 'At first there is one mascot for every window with Claude ' +
-                'in it. Tabs and background chats in that window share it.',
-        });
+        const group = new Adw.PreferencesGroup({title: 'Top bar'});
+        group.add(switchRow(settings, 'per-chat', 'One mascot per chat',
+            'Good for the Claude app. Off: one per window'));
+        group.add(switchRow(settings, 'king', 'King and raven',
+            'A chat with others or agents at work wears a crown; ravens sit on those still working'));
+        const names = switchRow(settings, 'agent-names', 'Names next to agents',
+            'One word of the job, so you see who is who');
+        settings.bind('king', names, 'visible', Gio.SettingsBindFlags.GET);
+        group.add(names);
         page.add(group);
 
-        const perChat = new Adw.SwitchRow({
-            title: 'One mascot for every chat',
-            subtitle: 'For the Claude app, where all your chats are in one window: ' +
-                'every chat gets a mascot of its own. A click on any of them opens ' +
-                'the app. In a terminal, every tab and every background chat gets ' +
-                'its own then, too.',
-        });
-        settings.bind('per-chat', perChat, 'active', Gio.SettingsBindFlags.DEFAULT);
-        group.add(perChat);
-
-        const windows = new Adw.PreferencesGroup({
-            title: 'Windows',
-            description: 'To tell your Claude windows apart at a glance, not only ' +
-                'their mascots.',
-        });
+        const windows = new Adw.PreferencesGroup({title: 'Windows'});
+        windows.add(switchRow(settings, 'window-tint', 'Tint in the chat’s colour',
+            'The colour you set with /color'));
+        windows.add(switchRow(settings, 'title-bar', 'Mascot and usage in the title bar',
+            'Your 5-hour and weekly limits'));
         page.add(windows);
 
-        const tint = new Adw.SwitchRow({
-            title: 'Tint the window in the colour of its chat',
-            subtitle: 'A window with a Claude in it takes a soft shade of the colour ' +
-                'you gave the chat with /color, title bar and all. The text stays ' +
-                'as it is. Made for dark windows. With several chats in one window, ' +
-                'it is the one you last wrote to.',
-        });
-        settings.bind('window-tint', tint, 'active', Gio.SettingsBindFlags.DEFAULT);
-        windows.add(tint);
-
         return page;
+    }
+
+    // The folders whose chats begin with a colour.
+    _folderColorsGroup(settings, window) {
+        const group = new Adw.PreferencesGroup({
+            title: 'Colours for folders',
+            description: 'A chat that begins in one of these folders, or in one inside ' +
+                'it, has this colour from the start, as if you had typed /color. ' +
+                'A colour you choose in the chat yourself counts more.',
+        });
+        const change = edit => {
+            const colors = folderColors(settings);
+            edit(colors);
+            settings.set_value('folder-colors', new GLib.Variant('a{ss}', colors));
+        };
+
+        const add = new Gtk.Button({
+            icon_name: 'list-add-symbolic',
+            tooltip_text: 'Add a folder',
+            valign: Gtk.Align.CENTER,
+            css_classes: ['flat'],
+        });
+        add.connect('clicked', () => {
+            const dialog = new Gtk.FileDialog({title: 'A colour for the chats in this folder'});
+            dialog.select_folder(window, null, (_dialog, result) => {
+                try {
+                    const folder = dialog.select_folder_finish(result).get_path();
+                    if (folder)
+                        change(colors => (colors[folder] ??= Object.keys(CHAT_COLORS)[0]));
+                } catch {
+                    // cancelled
+                }
+            });
+        });
+        group.set_header_suffix(add);
+
+        const home = GLib.get_home_dir();
+        let rows = [];
+        const show = () => {
+            rows.forEach(row => group.remove(row));
+            rows = [];
+            const colors = folderColors(settings);
+            for (const folder of Object.keys(colors).sort()) {
+                const row = new Adw.ActionRow({
+                    title: folder.startsWith(`${home}/`)
+                        ? `~${folder.slice(home.length)}` : folder,
+                    use_markup: false,
+                });
+                const dots = new Gtk.Box({valign: Gtk.Align.CENTER});
+                let first = null;
+                for (const [name, rgb] of Object.entries(CHAT_COLORS)) {
+                    const dot = new Gtk.ToggleButton({
+                        child: colorDot(rgb),
+                        tooltip_text: name,
+                        active: colors[folder] === name,
+                        css_classes: ['flat', 'claude-mascots-color'],
+                    });
+                    if (first)
+                        dot.set_group(first);
+                    first ??= dot;
+                    dot.connect('toggled', () => {
+                        if (dot.active && folderColors(settings)[folder] !== name)
+                            change(all => (all[folder] = name));
+                    });
+                    dots.append(dot);
+                }
+                row.add_suffix(dots);
+
+                const remove = new Gtk.Button({
+                    icon_name: 'user-trash-symbolic',
+                    tooltip_text: 'Chats in this folder begin without a colour again',
+                    valign: Gtk.Align.CENTER,
+                    css_classes: ['flat'],
+                });
+                remove.connect('clicked', () => change(all => delete all[folder]));
+                row.add_suffix(remove);
+                group.add(row);
+                rows.push(row);
+            }
+            if (rows.length === 0) {
+                const none = new Adw.ActionRow({title: 'No folder has a colour yet'});
+                group.add(none);
+                rows.push(none);
+            }
+        };
+        show();
+
+        // (Not while a button in a row is still busy with the click.)
+        let soon = 0;
+        const id = settings.connect('changed::folder-colors', () => {
+            soon ||= GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                soon = 0;
+                show();
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+        window.connect('close-request', () => {
+            settings.disconnect(id);
+            if (soon)
+                GLib.source_remove(soon);
+            return false;
+        });
+        return group;
+    }
+
+    // Which king a chat with others, or with agents, at work becomes. Each
+    // tile shows him with one of his people.
+    _kingsGroup(settings, window) {
+        const group = new Adw.PreferencesGroup({
+            title: 'The king',
+            description: 'What a chat wears while it has agents at work. His raven and all ' +
+                'who work for him go with it. To change one king only, right-click him.',
+        });
+        const grid = tileGrid();
+        const buttons = new Map();
+        for (const name of KINGS) {
+            const inside = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 6});
+            const pictures = new Gtk.Box({spacing: 4, halign: Gtk.Align.CENTER});
+            pictures.append(lookPicture(name));
+            pictures.append(lookPicture(COURTS[name][0] ?? 'sword'));
+            inside.append(pictures);
+            inside.append(new Gtk.Label({label: PROPS[name].name}));
+            const button = new Gtk.ToggleButton({
+                child: inside,
+                halign: Gtk.Align.CENTER,
+                css_classes: ['flat', 'claude-mascots-choice'],
+            });
+            const [first] = buttons.values();
+            if (first)
+                button.set_group(first);
+            button.connect('toggled', () => {
+                if (button.active && settings.get_string('king-look') !== name)
+                    settings.set_string('king-look', name);
+            });
+            buttons.set(name, button);
+            addTile(grid, button);
+        }
+        const show = () => buttons.get(settings.get_string('king-look'))?.set_active(true);
+        show();
+        group.add(grid);
+
+        const id = settings.connect('changed::king-look', show);
+        window.connect('close-request', () => {
+            settings.disconnect(id);
+            return false;
+        });
+        settings.bind('king', group, 'visible', Gio.SettingsBindFlags.GET);
+        return group;
     }
 
     // The folders that keep a look of their own. They are added in the menu
@@ -894,7 +1206,7 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
             description: 'A Claude you start in one of these folders always ' +
                 'wears this look, and no other mascot gets it. To add a folder, ' +
                 'right-click the mascot of a Claude there and switch on ' +
-                '“Keep this look for …”.',
+                '“Keep look for …”.',
         });
 
         const home = GLib.get_home_dir();
@@ -952,16 +1264,69 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
         return group;
     }
 
-    _unlock(settings, window, name) {
-        const prop = PROPS[name];
-        const unlocked = settings.get_strv('unlocked');
-        if (!prop?.price || unlocked.includes(name) || coinsLeft(settings) < prop.price)
-            return;
+    /* A look that can be in a chest. A click on it says more, and only there
+     * it can be bought without a chest: the chests are the way to the looks.
+     * tile.refresh({coins, unlocked}) brings it up to date.
+     */
+    _chestLook(settings, window, name) {
+        const {name: tierName, colour, price} = tierOf(name);
+        const line = new Gtk.DrawingArea({content_height: 2, margin_start: 4, margin_end: 4});
+        line.set_draw_func((_area, cr) => {
+            cr.setSourceRGB(...colour);
+            cr.paint();
+            cr.$dispose();
+        });
+        const tile = lookTile(name, countsKills(name) ? new Gtk.Label({css_classes: ['caption', 'dim-label']}) : null);
+        const kills = countsKills(name) ? tile.get_last_child() : null;
+        tile.insert_child_after(line, tile.picture);
+        const button = new Gtk.MenuButton({
+            child: tile,
+            always_show_arrow: false,
+            halign: Gtk.Align.CENTER,
+            valign: Gtk.Align.START,
+            css_classes: ['flat'],
+        });
+        button.get_first_child().add_css_class('claude-mascots-look');
 
-        settings.set_strv('unlocked', [...unlocked, name]);
-        settings.set_int('coins-spent', settings.get_int('coins-spent') + prop.price);
-        window.add_toast(new Adw.Toast({
-            title: `${prop.name} unlocked. Right-click a mascot to wear it.`,
-        }));
+        const words = new Gtk.Label({wrap: true, max_width_chars: 30, justify: Gtk.Justification.CENTER});
+        const buy = new Gtk.Button({
+            label: `Buy directly · ${price.toLocaleString('en-US')}`, halign: Gtk.Align.CENTER, css_classes: ['small'],
+        });
+        const box = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL, spacing: 8,
+            margin_top: 8, margin_bottom: 8, margin_start: 8, margin_end: 8,
+        });
+        box.append(new Gtk.Label({label: PROPS[name].name, css_classes: ['heading']}));
+        box.append(words);
+        box.append(buy);
+        const popover = new Gtk.Popover({child: box});
+        button.popover = popover;
+        buy.connect('clicked', () => {
+            popover.popdown();
+            if (buyLook(settings, name)) {
+                window.add_toast(new Adw.Toast({
+                    title: `${PROPS[name].name} is yours. Right-click a mascot to wear it.`,
+                }));
+            }
+        });
+
+        button.refresh = ({coins, unlocked}) => {
+            const isMine = unlocked.includes(name);
+            const killed = killsOf(settings, name);
+            tile.picture.setMissing(!isMine);
+            if (isMine)
+                button.get_first_child().remove_css_class('missing');
+            else
+                button.get_first_child().add_css_class('missing');
+            if (kills)
+                kills.label = isMine ? killsText(killed) : ' ';
+            buy.visible = !isMine;
+            buy.sensitive = coins >= price;
+            words.label = isMine
+                ? `${tierName}. It is yours: right-click a mascot to wear it.`
+                : `${tierName}. You find it in a chest.` +
+                    (coins >= price ? '' : `\nTo buy it directly, ${coinsText(price - coins)} are missing.`);
+        };
+        return button;
     }
 }

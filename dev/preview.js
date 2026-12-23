@@ -14,7 +14,7 @@ import {FRAMES, PROPS, canvasSize, drawSprite, twinkles} from '../claude-mascots
 
 const ZOOM = 5;
 const PAD = 14;
-const LABEL_WIDTH = 120;
+const LABEL_WIDTH = 145;
 const BAR = [0.075, 0.075, 0.075];              // the colour of the top bar
 const COLORS = {body: [0.851, 0.467, 0.341], eye: [0.13, 0.09, 0.07]};
 

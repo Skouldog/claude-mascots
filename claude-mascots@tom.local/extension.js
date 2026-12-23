@@ -16,14 +16,23 @@
  *     that Claude Code runs in the background (its "agent view"). The mascot
  *     then shows the most urgent of them: one that needs you, else one that
  *     works, else one that is finished.
+ *   - A chat that starts other chats in the background is the king: its
+ *     mascot wears a big crown, and those chats have a mascot each.
+ *     When one of them begins to work, a raven of the king brings it a
+ *     letter and stays on its arm until it is finished (royal.js). This can
+ *     be switched off.
+ *   - The same goes for the helper agents that a chat has at work in the
+ *     background, inside the chat itself. They also have a short name next
+ *     to them (helpers.js). One that is finished waits in the corner until
+ *     you click on it, or until it gets a new job.
  *   - The mascot of the Claude window that is in front has a soft box
  *     behind it.
  *   - Every mascot wears one prop (a hat, or something to hold), so they
  *     can be told apart. If the chat has a colour (/color), the prop takes
  *     it, and most props move a little now and then. The pixel art for all
  *     of it is in sprites.js.
- *   - A folder can have a look of its own (in the menu: "Keep this look
- *     for ..."). A Claude that starts there always wears it, and no other
+ *   - A folder can have a look of its own (in the menu: "Keep
+ *     look for …"). A Claude that starts there always wears it, and no other
  *     mascot gets it, so a project is easy to find again.
  *   - Every message you send to Claude earns one coin. Coins unlock more
  *     looks, in the settings window.
@@ -34,12 +43,23 @@
  *     is wound up at first and unwinds. When its window is closed, the
  *     mascot next to it strikes it and it bursts. Whoever stands next to
  *     that gets blood on it (and whoever shot it from afar), more every
- *     time: after five it is bathed in it and drips. /clear in a Claude washes its mascot (and so does its menu).
+ *     time: after five it is bathed in it and drips. (Its menu can wash it.)
  *     The pictures for this are in effects.js; both can be switched off.
+ *   - /clear in a Claude kills its mascot as well, and a new, clean one
+ *     with the same look and colour takes its place.
+ *   - You can kill a mascot yourself: take it with the mouse, pull it out
+ *     of the bar and let go. Only the mascot goes, never
+ *     the Claude. (If that still runs, a new one comes as soon as it does
+ *     something.)
  *   - If you use the Claude app, where all chats are in one window, the
  *     settings can give every chat a mascot of its own instead.
  *   - If you switch it on, a window with a Claude in it takes a soft shade
  *     of its chat's colour, title bar and all (tint.js).
+ *   - If you switch it on, the mascot also stands in the title bar of its
+ *     window (titlebar.js), in a small place of its own: a castle, a tree
+ *     or a camp (places.js). Two lines next to it show how much of your
+ *     usage limits is used up (usage.js), and the more that is, the more
+ *     the place falls apart.
  *   - The extras, switched off at first: a mascot that bursts leaves a
  *     grave behind somewhere in the bar, until you log out (graves.js).
  *     Over a few graves fog drifts, and over more it rains as well; that
@@ -47,9 +67,9 @@
  *     (weather.js). A mascot is shot from across the bar: with an arrow,
  *     a fireball, bullets, a whip, a bolt of lightning and more (that
  *     comes before the strike of the mascot next to it). Or fate comes for
- *     one that stands alone: lightning that crosses the whole bar, or it
- *     turns to dust (fate.js). And a mascot whose chat has grown long drags a chain, a
- *     very long one an iron ball as well (both in extras.js).
+ *     one that stands alone: it turns to dust (fate.js). And a mascot whose
+ *     chat has grown long drags a chain, a very long one an iron ball as
+ *     well (both in extras.js).
  *   - Many of the moving pictures are "films", made from the animations of
  *     pixelfx (see films.js).
  *
@@ -78,29 +98,42 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
+import Pango from 'gi://Pango';
 import St from 'gi://St';
 
+import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {FIFTH, fifthParts, fifthPose} from './angel.js';
 import {
     BURST, DOT, FALL, PORTAL, drawBurst, drawDot, drawEmerging, drawFall, drawPortal, makeBurst,
     makeFall,
 } from './effects.js';
 import {CHAIN, SHOTS, SHOT_HITS, drawChain, drawShot, makeShot, shotStart} from './extras.js';
-import {DUST, FATES, drawBolt, drawDust, makeBolt, makeDust} from './fate.js';
+import {DUST, drawDust, makeDust} from './fate.js';
 import {
     drawRelic, isFar, makeRelic, relicFrame, relicFrames, relicRoom, relicSize,
 } from './graves.js';
 import {forgetFilms} from './films.js';
-import {coinsEarned, coinsLeft, playSound} from './shared.js';
+import {howLong, shortName} from './helpers.js';
+import {PLACES} from './places.js';
+import {PLAQUE, drawPlaque, plaqueWidth} from './chestfilm.js';
+import {countKill, killsOf} from './chests.js';
+import {BIRD_OF, COURTS, KINGS} from './court.js';
+import {drawFlight, makeFlight} from './royal.js';
 import {
-    BODY, CHAT_COLORS, COIN_FPS, COIN_STEPS, MASCOT_COLORS, PROPS, UNBORN,
+    coinsLeft, colorForFolder, folderColors, noteFolderColors, playSound,
+} from './shared.js';
+import {
+    BLOOD_FULL, BODY, CHAT_COLORS, COIN_FPS, COIN_STEPS, MASCOT_COLORS, PROPS, UNBORN,
     addBlood, animated, bodyLeft, canvasSize, drawCoin, drawSprite, isOwned, landingPose,
-    pictureStep, spriteGrid, twinkles,
+    paintParts, perchOf, pictureStep, spriteGrid, twinkles,
 } from './sprites.js';
 import {isTint, tintWindow} from './tint.js';
+import {ROOMY_WINDOWS, TitleBar} from './titlebar.js';
+import {readUsage, usageNow} from './usage.js';
 import {FOG_EVERY, STEP, WEATHER, makeWeather, paintPiece, weatherFor} from './weather.js';
 
 const STATUS_DIR = 'claude-mascots';
@@ -146,6 +179,17 @@ const COUNT_TEXT = {
 // Which sound belongs to which status (the names of the settings).
 const SOUND_FOR = {done: 'sound-done', waiting: 'sound-waiting'};
 
+// The king's raven (see royal.js).
+const COURT_SIZE = Math.max(...Object.values(COURTS).map(court => court.length));
+const RAVEN_APART = 5;          // ticks between two ravens that leave the king
+const SENDS_FOR = 7;            // ticks the king has his arms up
+
+// The short name next to a helper agent.
+const TAG_GAP = 3;              // room between the two
+const TAG_AFTER = 5;            // and after the name
+const TAG_LEAST = 30;           // with less room than this there is no name
+const TAG_MARKS = {done: '✓ ', waiting: '! '};
+
 // A sound is only played for something that has just happened.
 const SOUND_MAX_AGE_MS = 5000;
 
@@ -171,6 +215,8 @@ const STRIKE_BACK = 3;          // how far it leans back first
 const STRIKE_DEPTH = 6;         // how far into the other one it lunges
 const SWELL_MS = 240;           // a mascot with nobody near swells up and bursts
 const RESCAN_AFTER_CLOSE_MS = 1200;
+const PULLED_OUT = 10;          // so far out of the bar it has to be let go to die
+const SPLAT_ABOVE = 32;         // room over a mascot that bursts outside the bar
 
 // The extras. Sizes are in pixels of a 100 % screen here too.
 const GRAVE_RISES = 0.7;        // seconds a new grave takes to come out of the ground
@@ -178,13 +224,15 @@ const GRAVE_GAP = 2;            // room between two graves
 const GRAVE_KEEP_OFF = 10;      // room between the graves and the clock
 const GRAVE_TRIES = 24;         // so many spots are tried for a new grave
 const SHOT_ROOM = 48;           // room around a shot, for its picture
-const FATE_FIRST = 1 / 3;       // so often fate is faster than one that could shoot
 const WEATHER_SLEEPS = 120;     // seconds without you at the computer: the weather stands still
 const TOKENS = 1000;            // the settings count the length of a chat in thousands
 
 // Windows that can show a Claude: the terminals, and the Claude app.
 const CLAUDE_WINDOWS =
     /ptyxis|terminal|console|kitty|alacritty|wezterm|ghostty|tilix|konsole|foot|claude/i;
+
+// Which program ran which session: the king is found by it after /clear.
+const programs = new Map();
 
 // Which window belongs to which session (session id -> window id).
 // This is kept outside the extension object on purpose: GNOME switches
@@ -196,7 +244,8 @@ const windowIds = new Map();
 // Claude was last used (window ids, 0: not known). Kept outside as well.
 const lastWindow = {background: 0, any: 0};
 
-// Which look belongs to which mascot (mascot key -> {prop, accent}). Kept
+// Which look belongs to which mascot (mascot key -> {prop, accent, place};
+// place: where it lives in the title bar of its window, see places.js). Kept
 // outside for the same reason, so a mascot keeps its prop after the lock screen.
 const designs = new Map();
 
@@ -250,6 +299,8 @@ function bootTime() {
 
 // A mascot that stands still, for the pictures in the menu.
 const STILL = {frame: 'stand', lift: 0, eyesClosed: false, look: 0, twinkle: false};
+// One that hangs on the mouse.
+const RUNNING = {...STILL, frame: 'walkA'};
 const MENU_PICTURE_WIDTH = 36;  // room for the widest look
 const MENU_PICTURE_PAD = 4;
 const MENU_LOOKS_ACROSS = 6;    // so many looks side by side in the menu
@@ -259,10 +310,12 @@ const BAR_COLOR = [0.075, 0.075, 0.075];
 
 // A small picture of a look, for the menu. It stands on a dark tile, like
 // in the top bar, so that light props can be seen in a light menu too.
-function lookPicture(prop) {
+// `room`: how wide it is at least.
+function lookPicture(prop, room = MENU_PICTURE_WIDTH) {
     const design = {prop, accent: null};
     const size = canvasSize(design);
-    const tileWidth = MENU_PICTURE_WIDTH + 2 * MENU_PICTURE_PAD;
+    const tileWidth = room + 2 * MENU_PICTURE_PAD;
+    const from = room > MENU_PICTURE_WIDTH ? Math.floor((tileWidth - size.width) / 2) : MENU_PICTURE_PAD;
     const tileHeight = size.height + MENU_PICTURE_PAD;
     const area = new St.DrawingArea({
         style: `width: ${tileWidth}px; height: ${tileHeight}px;`,
@@ -282,7 +335,7 @@ function lookPicture(prop) {
         cr.setSourceRGB(...BAR_COLOR);
         cr.fill();
 
-        cr.translate(MENU_PICTURE_PAD * px, 0);
+        cr.translate(from * px, 0);
         drawSprite(cr, size.width * px, size.height * px, STILL, MASCOT_COLORS, design);
         cr.$dispose();
     });
@@ -413,9 +466,26 @@ class Mascot extends St.Button {
         this.tokens = 0;        // how long its longest chat is, in tokens
         this.shackle = 0;       // 1: it drags a chain, 2: a ball as well
         this.trail = null;      // the picture of that chain
+        this.tag = null;        // the short name next to it (helper agents)
+        this.tagText = '';      // the whole name, with its mark
+        this.tagMark = '';      // only the mark (it needs you, it is finished)
+        this.tagRoom = 0;       // how much room it takes
         this.ballX = null;      // where the ball is on the screen
         this.bump = 0;          // 1 while the ball hops over a bump
 
+        this.heir = null;       // the new mascot that gets its place (/clear)
+        this.waits = false;     // true for that one, until the place is free
+        this.held = false;      // true while you drag it with the mouse
+        this.droppedAt = null;  // where you let go of it outside the bar, to
+                                // kill it: [x of its body, y of its picture]
+
+        this._sendsUntil = 0;   // the king has his arms up until this tick
+        this._gotAt = null;     // the tick it got a letter: it hops
+        this.raven = null;      // the raven of the king: 'coming', or 'here'
+                                // while it sits on this one
+        this.lordKey = null;    // the key of that king
+        this.settled = false;   // true once it was seen whether it has one
+        this.blaze = null;      // {from, finish} while its halo breaks
         this.unseen = false;    // true while a picture shows it coming instead
         this._landedAt = null;  // the tick it was whole, if it hops for that
         this._animStart = 0;
@@ -459,10 +529,10 @@ class Mascot extends St.Button {
     // and one with wings is wider to both sides: `bodyLeft` is how far its
     // body is from the left edge then. (absX is where its body begins.)
     _resize() {
-        this._size = canvasSize(this.design);
+        this._size = canvasSize(this.shown);
         this.pixelWidth = this._size.width * this._scale;
         this.pixelHeight = this._size.height * this._scale;
-        this.bodyLeft = bodyLeft(this.design) * this._scale;
+        this.bodyLeft = bodyLeft(this.shown) * this._scale;
         this._canvas.style =
             `width: ${this._size.width}px; height: ${this._size.height}px;`;
         this._canvas.queue_repaint();
@@ -474,6 +544,58 @@ class Mascot extends St.Button {
             return;
         this.design.prop = prop;
         this._twinkles = twinkles(this.design);
+        this._poseKey = '';
+        this._resize();
+    }
+
+    // The look that was chosen for it, also while it is a king or works for
+    // one.
+    get look() {
+        return this.design.own ?? this.design.prop;
+    }
+
+    // Is it a king right now?
+    get royal() {
+        return Boolean(PROPS[this.design.prop]?.royal);
+    }
+
+    // Put on what a king wears, or one of his people (a name from PROPS), or
+    // be an ordinary mascot again (null). Its own look is kept for later
+    // (design.own). Returns whether that changed anything.
+    dress(costume) {
+        const {own} = this.design;
+        if (costume === (own === undefined ? null : this.design.prop))
+            return false;
+        if (costume && own === undefined)
+            this.design.own = this.design.prop;
+        else if (!costume)
+            delete this.design.own;
+        this.setProp(costume ?? own);
+        return true;
+    }
+
+    // It sends a raven off, or a letter has come for it.
+    sends(tick, direction) {
+        this._sendsUntil = tick + SENDS_FOR;
+        this._sendsTo = direction;
+    }
+
+    gets(tick) {
+        this._gotAt = tick;
+    }
+
+    // A raven is on its way to it ('coming': it makes room), sits on it
+    // ('here'), or has left (null).
+    // `lord` is the look of the king whose raven it is.
+    setRaven(raven, lord = this.design.lord) {
+        this.raven = raven;
+        if (raven) {
+            this.design.raven = raven;
+            this.design.lord = lord;
+            this.design.landed = this._time;
+        } else {
+            delete this.design.raven;
+        }
         this._poseKey = '';
         this._resize();
     }
@@ -496,14 +618,20 @@ class Mascot extends St.Button {
     // What it looks like right now: its design, without the blood if that
     // is switched off, and without its prop while that is away.
     get shown() {
-        if (this.showBlood && !this.away)
+        const away = this.away || this.blaze !== null;
+        if (this.showBlood && !away)
             return this.design;
-        const shown = {...this.design, away: this.away};
+        const shown = {...this.design, away};
         if (!this.showBlood) {
             shown.blood = null;
             shown.kills = 0;
         }
         return shown;
+    }
+
+    // The same without the raven, for the title bar.
+    get portrait() {
+        return this.raven ? {...this.shown, raven: undefined} : this.shown;
     }
 
     // Turn to the left (-1) or back to the right (1). What it holds is on
@@ -546,14 +674,15 @@ class Mascot extends St.Button {
     // left, 1 from the right.
     splash(side) {
         addBlood(this.design, side);
-        this._canvas.queue_repaint();
+        this._poseKey = '';
+        this._resize();         // (burning wings need more room)
     }
 
     wash() {
         delete this.design.blood;
         delete this.design.kills;
         this._poseKey = '';
-        this._canvas.queue_repaint();
+        this._resize();
     }
 
     get bloody() {
@@ -564,7 +693,8 @@ class Mascot extends St.Button {
         if (this.showBlood === show)
             return;
         this.showBlood = show;
-        this._canvas.queue_repaint();
+        this._poseKey = '';
+        this._resize();
     }
 
     // How it stands right now.
@@ -579,9 +709,10 @@ class Mascot extends St.Button {
         this._canvas.queue_repaint();
     }
 
-    // Still on its way in? Then it cannot strike anyone yet, and stays clean.
-    get arriving() {
-        return this.unseen || this._landedAt !== null;
+    // Still on its way in, or in your hand? Then it cannot strike anyone, and
+    // stays clean.
+    get absent() {
+        return this.unseen || this._landedAt !== null || this.held;
     }
 
     // Restart the animation of the current state from its first picture.
@@ -604,6 +735,13 @@ class Mascot extends St.Button {
             pose.frame = n % 2 ? 'walkB' : 'walkA';
             pose.lift = n % 2 ? 1 : 0;
             pose.look = this.direction;
+        } else if (this.blaze) {
+            Object.assign(pose, fifthPose((tick - this.blaze.from) * TICK_MS / 1000));
+        } else if (tick < this._sendsUntil) {
+            pose.frame = 'armsUp';
+            pose.look = this._sendsTo;
+        } else if (this._gotAt !== null && tick - this._gotAt < HOP_ONCE.length) {
+            pose.lift = HOP_ONCE[Math.max(0, tick - this._gotAt)];
         } else if (this.status === 'working') {
             pose.frame = Math.floor(n / 4) % 2 ? 'workB' : 'workA';
             // Magic in progress: a staff sparkles.
@@ -632,6 +770,15 @@ class Mascot extends St.Button {
             pose.time = this._time;
             pose.spin = this._spin;
             pose.busy = working;
+            // (Some costumes show that: see bound.js.)
+            pose.calls = this.status === 'waiting' && !this.walking;
+            pose.held = working || this.status === 'waiting';
+            if (pose.held)
+                this._freedAt = null;
+            else if (this._freedAt === null)
+                this._freedAt = this._time;
+            // (One that was not held before is free all the time.)
+            pose.freed = pose.held ? 0 : this._time - (this._freedAt ?? -99);
         }
 
         // A new mascot that has just grown from a dot: it opens its eyes
@@ -648,7 +795,7 @@ class Mascot extends St.Button {
         // looks different.)
         const step = pose.time === undefined ? '' : pictureStep(this.shown, pose.time);
         const key = `${pose.frame}/${pose.lift}/${pose.eyesClosed}/${pose.look}/` +
-            `${pose.twinkle}/${step}/${pose.busy}`;
+            `${pose.twinkle}/${step}/${pose.busy}/${pose.calls}/${pose.held}`;
         if (key !== this._poseKey) {
             this._pose = pose;
             this._poseKey = key;
@@ -757,6 +904,10 @@ export default class ClaudeMascotsExtension extends Extension {
         this._backX = 0;
         this._homeSlotMisplaced = false;
         this._menu = null;              // the menu of a mascot, while it is open
+        this._titleBars = new Map();    // window id -> the TitleBar on it
+        this._lastRaven = 0;            // the tick the last one left
+        this._usage = null;             // how much of your limits is used
+        this._drag = null;              // {mascot, picture, ...} while you drag one
         this._enabledAt = Date.now();   // sounds are only for news after this
 
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
@@ -780,18 +931,42 @@ export default class ClaudeMascotsExtension extends Extension {
                         this._setLook(mascot, look);
                 }
             });
+            // A folder has another colour.
+            noteFolderColors(this._settings);
+            this._connect(this._settings, 'changed::folder-colors', () => {
+                noteFolderColors(this._settings);
+                for (const session of this._sessions.values())
+                    session.color = this._colorOf(session);
+                this._regroup();
+                this._updateTitleBars();
+            });
             // Bursting switched off: the blood is gone too.
             this._connect(this._settings, 'changed::explode', () => {
                 for (const mascot of this._mascots.values())
                     mascot.setShowBlood(this._bloodShown());
+                this._makeRoom();
+            });
+            // Another king: his people change with him.
+            this._connect(this._settings, 'changed::king-look', () => {
+                this._crownKings();
+                this._updateTitleBars();
             });
             // One mascot for every chat, or one for every window again.
             this._connect(this._settings, 'changed::per-chat', () => {
                 this._regroup();
                 this._markActive();
             });
+            // The king and all who work for him: on, or off. The same for
+            // the names next to the helper agents.
+            this._connect(this._settings, 'changed::king', () => this._scan());
+            this._connect(this._settings, 'changed::agent-names', () => {
+                this._updateTags();
+                this._queueLayout();
+            });
             // The windows take the colours of their chats, or give them back.
             this._connect(this._settings, 'changed::window-tint', () => this._updateTints());
+            // The mascots move into the title bars, or out of them.
+            this._connect(this._settings, 'changed::title-bar', () => this._updateTitleBars());
             // The graves switched off: the field is cleared.
             this._connect(this._settings, 'changed::graves', () => this._showField());
             this._connect(this._settings, 'changed::weather', () => this._updateWeather());
@@ -922,11 +1097,16 @@ export default class ClaudeMascotsExtension extends Extension {
 
         this._hideTip();
         this._closeMenu();
+        this._endDrag();
         this._settings = null;
 
         // The windows get their own colours back.
         for (const actor of global.get_window_actors())
             tintWindow(actor, null);
+        for (const bar of [...this._titleBars.values()])
+            bar.destroy();
+        this._titleBars = null;
+        this._desktop = null;
 
         for (const actor of [...this._mascots.values(), ...this._dying, ...this._effects])
             actor.destroy();
@@ -1028,11 +1208,20 @@ export default class ClaudeMascotsExtension extends Extension {
             const pid = Number(note.pid) || 0;
             if (pid <= 0 || newest.get(pid) === note)
                 return true;
-            try {
-                this._dir.get_child(`${note.session_id}.json`).delete(null);
-            } catch {
-            }
+            this._throwAway(note.session_id);
             return false;
+        });
+
+        // A helper agent lives inside a chat. If that is gone, so is the
+        // helper. (And without a king there are no mascots for helpers.)
+        const chats = new Set(notes.filter(n => !n.agent).map(n => n.session_id));
+        const king = this._settings?.get_boolean('king') ?? false;
+        notes = notes.filter(note => {
+            if (!note.agent)
+                return true;
+            if (!chats.has(note.by))
+                this._throwAway(note.session_id);
+            return king && chats.has(note.by);
         });
 
         const seen = new Set();
@@ -1047,8 +1236,17 @@ export default class ClaudeMascotsExtension extends Extension {
             }
         }
 
+        this._usage = readUsage(this._dir.get_path()) ?? this._usage;
         this._regroup();
         this._markActive();
+    }
+
+    // Throw the note of a chat (or of a helper agent) away.
+    _throwAway(id) {
+        try {
+            this._dir.get_child(`${id}.json`).delete(null);
+        } catch {
+        }
     }
 
     _readNote(file, startedAt) {
@@ -1085,17 +1283,31 @@ export default class ClaudeMascotsExtension extends Extension {
         if (!session) {
             session = {id, key: null, lastStamp: 0};
             this._sessions.set(id, session);
+            // (When you last wrote to it is not known. For a background
+            // chat it stays like that until you do.)
+            session.usedAt = note.kind === 'bg' ? 0 : Number(note.ts) || 0;
         }
 
         session.status = note.status;
-        session.cwd = typeof note.cwd === 'string' ? note.cwd : '';
-        session.color = note.color;
+        // A helper agent of a chat (see _isHelper): what its job is called.
+        session.agent = typeof note.agent === 'string' ? note.agent : '';
+        session.name = typeof note.name === 'string' ? note.name : '';
+        // (The look that a folder keeps is for the chat, not for its helpers.)
+        session.cwd = typeof note.cwd === 'string' && !session.agent ? note.cwd : '';
+        // Its colour, or that of the folder. (Claude Code gives it that one as
+        // well, a moment later; 'default' is a colour, too: you chose none.)
+        session.noted = {color: note.color, cwd: typeof note.cwd === 'string' ? note.cwd : ''};
+        session.color = this._colorOf(session);
         session.pid = Number(note.pid) || 0;
         // A chat that Claude Code runs in the background (its "agent view"),
         // not a Claude that was started by hand in a terminal.
         session.background = note.kind === 'bg';
         // How long the chat is by now, in tokens (for the ball and chain).
         session.tokens = Number(note.ctx) || 0;
+        // The chat that started it, if one did (see _lordOf).
+        session.by = typeof note.by === 'string' ? note.by : '';
+        if (session.pid)
+            programs.set(id, session.pid);
 
         // You have just typed into this Claude, so the window in front right
         // now is its window. Remember it. The same goes for a Claude you
@@ -1112,7 +1324,13 @@ export default class ClaudeMascotsExtension extends Extension {
         // When you last wrote to it (see _markActive).
         if (byHand)
             session.usedAt = stamp;
-        // /clear makes a clean start, for the mascot too (see _updateMascot).
+        // Another chat gave it a job (see _kingOf): the program of that one,
+        // until the job is done.
+        if (note.event === 'Job')
+            session.errand = Number(note.from) || 0;
+        else if (byHand || note.status === 'done' || note.status === 'idle')
+            session.errand = 0;
+        // /clear makes a clean start, for the mascot too (see _regroup).
         if (justHappened && note.event === 'SessionStart' && note.source === 'clear')
             session.cleared = true;
         session.lastStamp = stamp;
@@ -1130,16 +1348,362 @@ export default class ClaudeMascotsExtension extends Extension {
     // What a session's mascot stands for:
     //   'w:<window id>'   a window: all sessions in it share the mascot
     //   'background'      background chats whose window is not known
-    //   's:<session id>'  a Claude whose window is not known (yet), or any
-    //                     chat, if every chat has a mascot of its own
+    //   's:<session id>'  a chat that another chat started, a Claude whose
+    //                     window is not known (yet), or any chat, if every
+    //                     chat has a mascot of its own
     _keyFor(session, windows) {
         const id = this._windowFor(session, windows);
         session.windowId = id;
-        if (this._perChat())
+        if (this._perChat() || this._isSubject(session))
             return `s:${session.id}`;
         if (id)
             return `w:${id}`;
         return session.background ? 'background' : `s:${session.id}`;
+    }
+
+    // ---- the king and his raven ------------------------------------------
+
+    // Was this chat started by another one? Then it has a mascot of its own.
+    _isSubject(session) {
+        return Boolean(session.by) && (this._settings?.get_boolean('king') ?? false);
+    }
+
+    // Does this mascot stand for a helper agent, one that works inside a
+    // chat? It has no window and no conversation of its own.
+    _isHelper(mascot) {
+        return mascot.sessions.length > 0 && mascot.sessions.every(s => s.agent);
+    }
+
+    // The helper agents of the chats a mascot stands for: first those that
+    // need you, then the finished ones, then those that work.
+    _helpersOf(mascot) {
+        const order = ['waiting', 'done', 'working'];
+        const chats = mascot.sessions.map(s => s.id);
+        return [...this._sessions.values()]
+            .filter(s => s.agent && chats.includes(s.by))
+            .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) ||
+                a.stamp - b.stamp);
+    }
+
+    // You have seen that these helpers are finished: they go. (One that gets
+    // a new job later is there again.)
+    _dismiss(helpers) {
+        for (const {id} of helpers.filter(s => s.agent && s.status === 'done')) {
+            this._sessions.delete(id);
+            this._throwAway(id);
+        }
+        this._regroup();
+        this._markActive();
+    }
+
+    // The short name next to every helper, so you see at once who that is.
+    _updateTags() {
+        const shown = this._settings?.get_boolean('agent-names') ?? false;
+        let changed = false;
+        for (const mascot of this._mascots.values()) {
+            const [helper] = mascot.sessions;
+            let text = '';
+            if (shown && helper?.name && this._isHelper(mascot)) {
+                const others = [...this._sessions.values()]
+                    .filter(s => s !== helper && s.agent && s.by === helper.by)
+                    .map(s => s.name);
+                text = (TAG_MARKS[helper.status] ?? '') + shortName(helper.name, others);
+            }
+            if (this._setTag(mascot, text, helper?.status))
+                changed = true;
+        }
+        if (changed)
+            this._updateSlots();
+    }
+
+    // Returns true if it needs more or less room now.
+    _setTag(mascot, text, status) {
+        if (!text) {
+            const had = mascot.tag !== null;
+            this._dropTag(mascot);
+            return had;
+        }
+        if (!mascot.tag) {
+            // (A click on the name is a click on the mascot.)
+            const label = new St.Label({
+                style_class: 'claude-mascot-tag', reactive: true, track_hover: true,
+            });
+            label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            label.connect('button-press-event', (_label, event) => {
+                if (!mascot.reactive)
+                    return Clutter.EVENT_PROPAGATE;
+                if (event.get_button() === Clutter.BUTTON_SECONDARY)
+                    this._openMenu(mascot);
+                else if (event.get_button() === Clutter.BUTTON_PRIMARY)
+                    this._openWindow(mascot);
+                return Clutter.EVENT_STOP;
+            });
+            label.connect('notify::hover', () => {
+                if (label.hover && mascot.reactive && !this._menu && !this._drag)
+                    this._showTip(mascot);
+                else
+                    this._hideTip();
+            });
+            mascot.tag = label;
+            // It is seen whenever the mascot is.
+            mascot.bind_property('opacity', mascot.tag, 'opacity', GObject.BindingFlags.SYNC_CREATE);
+            this._layer.insert_child_below(mascot.tag, mascot);
+        }
+        const {tag} = mascot;
+        // (How much room it takes is measured in _fitTags.)
+        if (mascot.tagText === text)
+            return false;
+        mascot.tagText = tag.text = text;
+        for (const name of STATUSES)
+            tag.remove_style_class_name(name);
+        tag.add_style_class_name(status);
+        mascot.tagMark = (TAG_MARKS[status] ?? '').trim();
+        this._queueLayout();
+        return true;
+    }
+
+    _dropTag(mascot) {
+        mascot.tag?.destroy();
+        mascot.tag = null;
+        mascot.tagText = '';
+        mascot.tagRoom = 0;
+    }
+
+    // The king of such a chat: the session that started it (and if that was
+    // started by another one itself, that one, and so on), or null if it is
+    // no longer there. After /clear in the king's Claude that is another
+    // session, but the same program.
+    _lordOf(session) {
+        let lord = null;
+        let here = session;
+        for (let i = 0; i < 8 && here?.by; i++) {
+            const {by} = here;
+            here = this._sessions.get(by) ?? this._sessionOf(programs.get(by));
+            if (!here || here === session)
+                break;
+            lord = here;
+        }
+        return lord;
+    }
+
+    // The session that this program runs, or null.
+    _sessionOf(pid) {
+        return pid ? [...this._sessions.values()].find(s => s.pid === pid) ?? null : null;
+    }
+
+    // What a mascot wears as a king: what was chosen for it, or what the
+    // settings say.
+    _kingLook(mascot) {
+        const look = mascot.design.king ?? this._settings?.get_string('king-look');
+        return KINGS.includes(look) ? look : KINGS[0];
+    }
+
+    // The king whose people a mascot belongs to, or null.
+    _lordFor(mascot) {
+        for (const session of mascot.sessions) {
+            const lord = this._isSubject(session) ? this._lordOf(session) : null;
+            const king = lord && this._mascots.get(lord.key);
+            if (king && king !== mascot)
+                return king;
+        }
+        return null;
+    }
+
+    // What one of the people of a king wears: something of his court that as
+    // few others as possible wear. It keeps that for as long as it is there,
+    // also when it gets another job. (null: its own look.)
+    _courtLook(mascot, king) {
+        const look = this._kingLook(king);
+        const court = COURTS[look];
+        if (!court.length)
+            return null;
+        // (One that you chose for it.)
+        if (PROPS[mascot.design.chosen]?.court === look)
+            return mascot.design.chosen;
+        if (mascot.design.rank === undefined) {
+            const ranks = [...this._mascots.values()]
+                .filter(m => m !== mascot && this._lordFor(m) === king)
+                .map(m => m.design.rank);
+            const count = i => ranks.filter(rank => rank === i).length;
+            // (Up to the size of the largest court, in case the king changes.)
+            const all = [...Array(COURT_SIZE).keys()];
+            const fewest = Math.min(...all.map(count));
+            mascot.design.rank = all.find(i => count(i) === fewest);
+        }
+        return court[mascot.design.rank % court.length];
+    }
+
+    // Whoever has chats that he started wears a crown, and they wear what
+    // goes with it.
+    _crownKings() {
+        const kings = new Set();
+        for (const session of this._sessions.values()) {
+            const lord = this._isSubject(session) ? this._lordOf(session) : null;
+            if (lord)
+                kings.add(lord.key);
+        }
+        let changed = false;
+        for (const [key, mascot] of this._mascots) {
+            const isKing = kings.has(key);
+            const was = mascot.royal;
+            const king = isKing ? null : this._lordFor(mascot);
+            const costume = isKing ? this._kingLook(mascot)
+                : king && kings.has(king.key) ? this._courtLook(mascot, king) : null;
+            if (!mascot.dress(costume))
+                continue;
+            changed = true;
+            if (was !== isKing && mascot.absX !== null && !mascot.absent && !mascot.waits)
+                mascot.gets(this._tick);
+        }
+        if (changed) {
+            this._updateSlots();
+            this._queueLayout();
+        }
+    }
+
+    // The king a mascot works for right now, or null: the one that started
+    // its chat, or that sent it a message with a job. (Also while it waits
+    // for you: its job is not done.)
+    _kingOf(mascot) {
+        if (!this._settings?.get_boolean('king'))
+            return null;
+        for (const session of mascot.sessions) {
+            if (session.status !== 'working' && session.status !== 'waiting')
+                continue;
+            const lord = session.errand ? this._sessionOf(session.errand) : null;
+            for (const one of [lord, this._isSubject(session) ? this._lordOf(session) : null]) {
+                const king = one && this._mascots.get(one.key);
+                if (king && king !== mascot && king.royal)
+                    return king;
+            }
+        }
+        return null;
+    }
+
+    // Every mascot that works for a king has a raven on its arm. It comes
+    // when the work begins, and flies home when it is done. (Called on every
+    // tick.)
+    _sendRavens() {
+        const animate = St.Settings.get().enable_animations;
+        const there = mascot => mascot.absX !== null && !mascot.absent &&
+            !mascot.waits && !mascot.walking;
+        for (const mascot of this._mascots.values()) {
+            if (mascot.waits)
+                continue;
+            const king = this._kingOf(mascot);
+            // After you unlocked the screen it is simply there again.
+            const atOnce = !animate || (mascot.quiet && !mascot.settled);
+            mascot.settled = true;
+            if (king) {
+                mascot.lordKey = king.key;
+                if (mascot.raven) {
+                    // (The king may have put on something else.)
+                    if (mascot.raven === 'here' && mascot.design.lord !== king.design.prop) {
+                        mascot.setRaven('here', king.design.prop);
+                        this._makeRoom();
+                    }
+                    continue;
+                }
+                if (atOnce) {
+                    mascot.setRaven('here', king.design.prop);
+                    mascot.design.landed = -99;
+                    this._makeRoom();
+                } else if (this._tick - this._lastRaven >= RAVEN_APART &&
+                    there(king) && there(mascot)) {
+                    this._lastRaven = this._tick;
+                    this._ravenComes(king, mascot);
+                }
+            } else if (mascot.raven === 'here') {
+                this._ravenLeaves(mascot);
+            }
+        }
+    }
+
+    // A mascot has become wider or narrower.
+    _makeRoom() {
+        this._updateSlots();
+        this._queueLayout();
+    }
+
+    // Where a raven sits on a mascot, or where it starts from and comes home
+    // to on the head of the king, in pixels of a 100 % screen from the left
+    // edge of the bar.
+    _perch(mascot, isKing = false) {
+        const px = this._scale;
+        const [panelX] = Main.panel.get_transformed_position();
+        const x = (mascot.absX - (panelX || 0)) / px;
+        const y = (this._ground() - mascot.pixelHeight) / px;
+        return isKing ? [x + BODY.width / 2, y + BODY.top]
+            : [mascot.facing < 0 ? x + BODY.width : x, y + perchOf(mascot.pose)];
+    }
+
+    // The raven flies from the king to `mascot`, brings it a letter and sits
+    // down. Both can walk on meanwhile: it finds them.
+    _ravenComes(king, mascot) {
+        const look = king.design.prop;
+        mascot.setRaven('coming', look);
+        this._makeRoom();
+        const flight = makeFlight(this._perch(king, true), this._perch(mascot),
+            {
+                letter: true, bird: BIRD_OF[look], base: king.design.accent,
+                colour: king.design.accent ?? PROPS[look].colors.A,
+            });
+        king.sends(this._tick, flight.way);
+        this._fly(flight, king, mascot, () => {
+            if (mascot.raven !== 'coming')
+                return;
+            // (If it is gone by now, the raven turns round.)
+            if (this._mascots.get(mascot.key) !== mascot || mascot._gone) {
+                this._ravenLeaves(mascot, flight.to);
+                return;
+            }
+            mascot.setRaven('here');
+            mascot.gets(this._tick);
+        });
+    }
+
+    // The raven flies home from `mascot`, or from the spot `from`. Without
+    // a king it flies up and away.
+    _ravenLeaves(mascot, from = null) {
+        if (!mascot._gone)
+            mascot.setRaven(null);
+        this._makeRoom();
+        from ??= mascot.absX === null ? null : this._perch(mascot);
+        if (!from || !St.Settings.get().enable_animations)
+            return;
+        const king = [this._mascots.get(mascot.lordKey), ...this._mascots.values()]
+            .find(m => m && m !== mascot && m.royal && m.absX !== null);
+        const middle = Main.panel.width / this._scale / 2;
+        const flight = makeFlight(from,
+            king ? this._perch(king, true) : [from[0] + (from[0] < middle ? 220 : -220), from[1]],
+            {lost: !king, bird: BIRD_OF[mascot.design.lord], base: mascot.design.accent});
+        this._fly(flight, null, king, () => {
+            if (king && !king._gone)
+                king.gets(this._tick);
+        });
+    }
+
+    // Shows a flight, over the whole bar. `from` and `to` are the mascots at
+    // its ends, or null where it has a fixed spot. `lands` is called when it
+    // is there.
+    _fly(flight, from, to, lands) {
+        const px = this._scale;
+        const seen = mascot => this._enabled && mascot && !mascot._gone && mascot.absX !== null;
+        const effect = this._addEffect(flight.seconds, Main.panel.width, (cr, _width, _height, t) => {
+            if (seen(from))
+                flight.from = this._perch(from, from.royal);
+            if (seen(to))
+                flight.to = this._perch(to, to.royal);
+            drawFlight(cr, flight, px, t);
+        });
+        const [panelX] = Main.panel.get_transformed_position();
+        effect.absX = (panelX || 0) + Main.panel.width / 2;
+        effect.cue(flight.lands, () => {
+            if (this._enabled)
+                lands();
+        });
+        this._applyPositions();
+        effect.play();
     }
 
     // The window a session is in (its id), or 0 if that is not known.
@@ -1148,6 +1712,12 @@ export default class ClaudeMascotsExtension extends Extension {
         if (id && !windows.has(id)) {
             windowIds.delete(session.id);
             id = 0;
+        }
+
+        if (!id && this._isSubject(session)) {
+            // It has no window of its own. A click on it brings up the king.
+            const lord = this._lordOf(session);
+            return lord ? this._windowFor(lord, windows) : 0;
         }
 
         if (!id && session.background) {
@@ -1210,6 +1780,15 @@ export default class ClaudeMascotsExtension extends Extension {
         }
         for (const [key, sessions] of groups) {
             sessions.forEach(s => (s.key = key));
+            // One of its chats was cleared with /clear: it has to go, and a
+            // new one gets its place.
+            const old = this._mascots.get(key);
+            if (old && sessions.some(s => s.cleared)) {
+                if (this._bursts() && old.absX !== null)
+                    leaving.push(this._replace(old, sessions));
+                else
+                    this._wash(old);
+            }
             this._updateMascot(key, sessions);
         }
         // Last, so that those who stay know what they are doing.
@@ -1217,46 +1796,75 @@ export default class ClaudeMascotsExtension extends Extension {
             this._sendOff(mascot);
         for (const session of this._sessions.values())
             session.cleared = false;
+        this._crownKings();
+        this._updateTags();
         this._updateTints();
+        this._updateTitleBars();
     }
 
-    _updateMascot(key, sessions) {
-        let mascot = this._mascots.get(key);
-        const isNew = !mascot;
-
-        // The session that speaks for all of them: the most urgent one, and
-        // of several equally urgent ones the latest.
-        const lead = sessions.reduce((a, b) => {
+    // The session that speaks for all of a mascot: the most urgent one, and
+    // of several equally urgent ones the latest.
+    _leadOf(sessions) {
+        return sessions.reduce((a, b) => {
             const more = URGENCY.indexOf(b.status) - URGENCY.indexOf(a.status);
             return more > 0 || (more === 0 && b.stamp > a.stamp) ? b : a;
         });
+    }
 
-        if (isNew) {
-            mascot = new Mascot(key, this._chooseDesign(key, lead.cwd), this._scale);
-            mascot.quiet = this._starting;
-            mascot.showBlood = this._bloodShown();
-            mascot.connect('clicked', (_mascot, button) => {
-                if (button === Clutter.BUTTON_SECONDARY)
-                    this._openMenu(mascot);
-                else
-                    this._openWindow(mascot);
-            });
-            mascot.connect('notify::hover', () => {
-                if (mascot.hover && !this._menu)
-                    this._showTip(mascot);
-                else
-                    this._hideTip();
-            });
-            mascot.connect('destroy', () => this._dropTrail(mascot));
-            this._layer.add_child(mascot);
-            this._mascots.set(key, mascot);
-            this._startTicking();
+    // Take `old` off the list and make the mascot that comes after it: a
+    // clean one with the same look. It waits until the place of the old one
+    // is free (see _freePlace). Returns the old one, for _sendOff().
+    _replace(old, sessions) {
+        const {key, design} = old;
+        this._takeOut(key);
+        designs.set(key, {prop: design.prop, accent: design.accent, place: design.place});
+        for (const kept of ['own', 'king', 'rank', 'chosen']) {
+            if (design[kept] !== undefined)
+                designs.get(key)[kept] = design[kept];
         }
+        const heir = this._makeMascot(key, this._leadOf(sessions).cwd);
+        heir.waits = true;
+        heir.hide();
+        old.heir = heir;
+        return old;
+    }
+
+    _makeMascot(key, folder) {
+        const mascot = new Mascot(key, this._chooseDesign(key, folder), this._scale);
+        mascot.quiet = this._starting;
+        // (Whether a raven sits on it is found out anew.)
+        mascot.setRaven(null);
+        mascot.showBlood = this._bloodShown();
+        mascot.connect('clicked', (_mascot, button) => {
+            if (button === Clutter.BUTTON_SECONDARY)
+                this._openMenu(mascot);
+            else
+                this._openWindow(mascot);
+        });
+        mascot.connect('notify::hover', () => {
+            // (Not for one in your hand, or one that is about to go.)
+            if (mascot.hover && mascot.reactive && !this._menu && !this._drag)
+                this._showTip(mascot);
+            else
+                this._hideTip();
+        });
+        mascot.connect('destroy', () => {
+            this._dropTrail(mascot);
+            this._dropTag(mascot);
+        });
+        this._makeDraggable(mascot);
+        this._layer.add_child(mascot);
+        this._mascots.set(key, mascot);
+        this._startTicking();
+        return mascot;
+    }
+
+    _updateMascot(key, sessions) {
+        const lead = this._leadOf(sessions);
+        const isNew = !this._mascots.has(key);
+        const mascot = this._mascots.get(key) ?? this._makeMascot(key, lead.cwd);
 
         mascot.sessions = sessions;
-        // One of its chats was cleared with /clear: the blood comes off.
-        if (sessions.some(s => s.cleared))
-            mascot.wash();
         mascot.windowId = lead.windowId ?? 0;
         mascot.cwd = lead.cwd;
         mascot.setAccent(CHAT_COLORS[lead.color] ?? null);
@@ -1268,7 +1876,8 @@ export default class ClaudeMascotsExtension extends Extension {
         if (isNew || mascot.status !== lead.status) {
             mascot.status = lead.status;
             mascot.restartAnimation(this._tick);
-            this._assignPlace(mascot);
+            if (!mascot.waits)
+                this._assignPlace(mascot);
             if (this._tipMascot === mascot)
                 this._showTip(mascot);
             this._playSoundFor(lead);
@@ -1280,6 +1889,11 @@ export default class ClaudeMascotsExtension extends Extension {
         this._mascots.delete(oldKey);
         this._mascots.set(key, mascot);
         mascot.key = key;
+
+        for (const other of this._mascots.values()) {
+            if (other.lordKey === oldKey)
+                other.lordKey = key;
+        }
 
         const design = designs.get(oldKey);
         designs.delete(oldKey);
@@ -1299,17 +1913,43 @@ export default class ClaudeMascotsExtension extends Extension {
             this._closeMenu();
         mascot.walking = false;
         mascot.reactive = false;
+        // You hold it right now: it slips out of your hand.
+        if (this._drag?.mascot === mascot)
+            this._endDrag();
         // If it was about to strike another one, that happens right now.
         mascot.attack?.finish();
+        this._hurry(mascot);
+        if (mascot.raven === 'here')
+            this._ravenLeaves(mascot);
+        return mascot;
+    }
+
+    // One that is still on its way in is there at once.
+    _hurry(mascot) {
         for (const effect of [...this._effects]) {
             if (effect.follow === mascot)
                 effect.destroy();
         }
-        return mascot;
     }
 
-    // The place of a mascot that is gone: the others move up.
+    // The place of a mascot that is gone: the one that comes after it gets
+    // it (/clear), else the others move up.
     _freePlace(mascot) {
+        const {heir} = mascot;
+        mascot.heir = null;
+        if (heir && this._mascots.get(heir.key) === heir) {
+            heir.waits = false;
+            heir.show();
+            // (You may have asked its Claude something already. Then it
+            // begins at the left.)
+            if (this._placeFor(heir) === mascot.place) {
+                const list = mascot.place === 'home' ? this._home : this._corner;
+                list.splice(list.indexOf(mascot), 1, heir);
+                heir.place = mascot.place;
+            } else {
+                this._assignPlace(heir);
+            }
+        }
         this._home = this._home.filter(m => m !== mascot);
         this._corner = this._corner.filter(m => m !== mascot);
         this._updateSlots();
@@ -1424,35 +2064,74 @@ export default class ClaudeMascotsExtension extends Extension {
         return effect;
     }
 
+    // The same, but anywhere on the screen, over the windows. `x`, `y`: its
+    // top left corner.
+    _addLooseEffect(seconds, x, y, width, height, paint) {
+        const effect = new Effect(seconds, paint);
+        effect.loose = true;
+        effect.set_size(width, height);
+        effect.set_position(Math.round(x), Math.round(y));
+        Main.uiGroup.add_child(effect);
+        this._effects.add(effect);
+        effect.connect('destroy', () => this._effects?.delete(effect));
+        return effect;
+    }
+
     // Say goodbye to a mascot that _takeOut() took off the list.
     _sendOff(mascot) {
         // Its chats are still there and have only joined another mascot, or
-        // it was never seen, or the show is switched off: it slips away.
-        const closed = !mascot.sessions.some(s => this._sessions.has(s.id));
-        if (!closed || mascot.absX === null || !this._bursts()) {
+        // it was never seen, or the show is switched off: it slips away. So
+        // does a helper agent whose job is done, or whose chat has ended
+        // (unless you pulled it out of the bar).
+        const dies = (mascot.heir || !mascot.sessions.some(s => this._sessions.has(s.id))) &&
+            (mascot.droppedAt || !this._isHelper(mascot));
+        if (!dies || mascot.absX === null || !this._bursts()) {
             this._freePlace(mascot);
             this._dropTrail(mascot);
+            this._dropTag(mascot);
             mascot.leave();
             return;
         }
 
-        // Its window was closed. A mascot that can shoot does it from afar
-        // (if that is switched on): that comes first, because it is the
-        // better show. Else the mascot next to it strikes it, and it
-        // bursts. With nobody near, fate comes for it (if that is switched
-        // on). Else it swells up and bursts by itself.
+        // You pulled it out of the bar and let go: it bursts right there.
         this._dying.add(mascot);
+        if (mascot.droppedAt) {
+            this._burst(mascot);
+            return;
+        }
+
+        // Its window was closed (or it was cleared, or killed by hand).
+        // A mascot that can shoot does it from afar (if that is switched
+        // on): that comes first, because it is the better show. Else the
+        // mascot next to it strikes it, and it bursts. With nobody to do
+        // it, it turns to dust (if strokes of fate are switched on). Else
+        // it swells up and bursts by itself.
         const shooter = this._findShooter(mascot);
         const striker = shooter ? null : this._findStriker(mascot);
-        const fate = this._settings?.get_boolean('fate') ?? false;
-        if (shooter && !(fate && Math.random() < FATE_FIRST))
+        if (shooter)
             this._shoot(shooter, mascot);
         else if (striker)
             this._strike(striker, mascot);
-        else if (fate)
-            this._fate(mascot);
+        else if (this._settings?.get_boolean('fate'))
+            this._crumble(mascot);
         else
             mascot.swell(() => this._burst(mascot));
+    }
+
+    // Kill a mascot by hand (pulled out of the bar). Only the
+    // mascot: its Claude is not touched. Its notes are thrown away, so one
+    // that was left over from a Claude that is gone stays away for good. A
+    // Claude that still runs writes a new note as soon as it does something,
+    // and gets a new mascot then. (Its window is still known.)
+    _kill(mascot) {
+        if (this._mascots?.get(mascot.key) !== mascot)
+            return;
+        for (const {id} of mascot.sessions) {
+            this._sessions.delete(id);
+            this._throwAway(id);
+        }
+        this._regroup();
+        this._markActive();
     }
 
     // How far apart two mascots stand (edge to edge).
@@ -1467,7 +2146,7 @@ export default class ClaudeMascotsExtension extends Extension {
         let striker = null;
         let nearest = NEIGHBOUR_REACH * this._scale;
         for (const mascot of this._mascots.values()) {
-            if (mascot.absX === null || mascot.walking || mascot.attack || mascot.arriving)
+            if (mascot.absX === null || mascot.walking || mascot.attack || mascot.absent)
                 continue;
             const gap = this._gap(mascot, victim);
             if (gap <= nearest) {
@@ -1491,7 +2170,8 @@ export default class ClaudeMascotsExtension extends Extension {
             if (hit)
                 return;
             hit = true;
-            this._burst(victim);
+            if (this._burst(victim))
+                this._countKill(striker);
         };
 
         const timeline = new Clutter.Timeline({actor: striker, duration: STRIKE_MS});
@@ -1530,17 +2210,15 @@ export default class ClaudeMascotsExtension extends Extension {
         timeline.start();
     }
 
-    // A mascot that can shoot from afar and has time, if shots from afar
-    // are switched on (see SHOTS in extras.js): one of them, by chance, so
-    // that it is not always the same shot. One that stands right next to
-    // `victim` does not count: from there it strikes.
+    // A mascot that can shoot from afar and has time (see SHOTS in
+    // extras.js): one of them, by chance, so that it is not always the same
+    // shot. One that stands right next to `victim` does not count: from
+    // there it strikes.
     _findShooter(victim) {
-        if (!this._settings?.get_boolean('ranged'))
-            return null;
         const able = [];
         for (const mascot of this._mascots.values()) {
             if (!SHOTS[mascot.design.prop] || mascot.absX === null || mascot.walking ||
-                mascot.attack || mascot.arriving || mascot.away)
+                mascot.attack || mascot.absent || mascot.away || mascot.blaze)
                 continue;
             if (this._gap(mascot, victim) > NEIGHBOUR_REACH * this._scale)
                 able.push(mascot);
@@ -1570,8 +2248,9 @@ export default class ClaudeMascotsExtension extends Extension {
             shooter.design.accent);
 
         // Its picture reaches from the one to the other.
-        const left = Math.min(shot.from[0], shot.to[0]) - SHOT_ROOM;
-        const width = Math.abs(shot.to[0] - shot.from[0]) + 2 * SHOT_ROOM;
+        const around = shot.room ?? SHOT_ROOM;
+        const left = Math.min(shot.from[0], shot.to[0]) - around;
+        const width = Math.abs(shot.to[0] - shot.from[0]) + 2 * around;
         const effect = this._addEffect(shot.seconds, width * px, (cr, _width, _height, t) => {
             // An orb flies back to where its mascot is by now.
             if (shot.kind === 'orb' && t > shot.hits && !shooter._gone)
@@ -1618,9 +2297,12 @@ export default class ClaudeMascotsExtension extends Extension {
             // Whoever kills gets blood on it, from however far away: so a
             // mascot that has seen many others go looks like it. (One that
             // stands next to the mess gets it from there.)
-            if (this._burst(victim, !shot.squeezed) && !shooter._gone && shooter.absX !== null &&
+            if (!this._burst(victim, !shot.squeezed))
+                return;
+            this._countKill(shooter);
+            if (!shooter._gone && shooter.absX !== null &&
                 this._gap(shooter, victim) > NEIGHBOUR_REACH * this._scale)
-                shooter.splash(direction);
+                this._stain(shooter, direction);
         });
         // It lowers its arms when the shot is on its way.
         effect.cue(shot.lowers, lower);
@@ -1645,17 +2327,35 @@ export default class ClaudeMascotsExtension extends Extension {
         effect.play();
     }
 
-    // Fate comes for `victim` (see fate.js): one of the things it has in
-    // store, by chance.
-    _fate(victim) {
-        if (FATES[Math.floor(Math.random() * FATES.length)] === 'dust')
-            this._crumble(victim);
-        else
-            this._strikeDown(victim);
+    // `killer` has killed one. A legendary look counts that, for ever, and
+    // shows the number below the bar for a moment.
+    _countKill(killer) {
+        const kills = countKill(this._settings, killer.design.prop);
+        if (!kills || killer._gone || killer.absX === null)
+            return;
+        const px = this._scale;
+        const width = plaqueWidth(kills) * px;
+        const panel = Main.panel.get_transformed_position();
+        const least = panel[0] + 4 * px;
+        const x = Math.max(least, Math.min(least + Main.panel.width - width - 8 * px,
+            killer.absX + (BODY.width * px - width) / 2));
+        this._plaque?.destroy();
+        const plaque = this._addLooseEffect(PLAQUE.seconds, x, panel[1] + Main.panel.height + 4 * px,
+            width, PLAQUE.height * px, (cr, _width, _height, t) => {
+                cr.scale(px, px);
+                drawPlaque(cr, kills, t);
+            });
+        plaque.connect('destroy', () => {
+            if (this._plaque === plaque)
+                this._plaque = null;
+        });
+        this._plaque = plaque;
+        plaque.play();
     }
 
-    // `victim` turns to dust, and the wind carries it off along the bar,
-    // to where the bar is longer. No blood this time.
+    // A stroke of fate (see fate.js): `victim` turns to dust, and the wind
+    // carries it off along the bar, to where the bar is longer. No blood
+    // this time.
     _crumble(victim) {
         const px = this._scale;
         const [panelX] = Main.panel.get_transformed_position();
@@ -1671,42 +2371,6 @@ export default class ClaudeMascotsExtension extends Extension {
             (cr, _width, _height, t) => drawDust(cr, dust, left, top, px, t));
         effect.absX = victim.absX + BODY.width * px / 2;
         effect.cue(dust.gone, () => this._bury(victim));
-        this._applyPositions();
-        effect.play();
-    }
-
-    // Lightning from both ends of the top bar meets in `victim`. It bursts
-    // when it is struck.
-    _strikeDown(victim) {
-        const px = this._scale;
-        const panel = Main.panel;
-        const [panelX] = panel.get_transformed_position();
-        if (Number.isNaN(panelX) || !(panel.width > 0)) {
-            victim.swell(() => this._burst(victim));
-            return;
-        }
-
-        // The bolt is planned in pixels of a 100 % screen, from the left
-        // end of the bar. Its picture is as long as the bar.
-        const bolt = makeBolt(panel.width / px, this._layer.height / px, [
-            (victim.absX - panelX) / px + SHOT_HITS[0],
-            (this._ground() - victim.pixelHeight) / px + SHOT_HITS[1],
-        ]);
-        const effect = this._addEffect(bolt.seconds, panel.width,
-            (cr, _width, _height, t) => drawBolt(cr, bolt, px, t));
-        effect.absX = panelX + panel.width / 2;
-
-        effect.cue(bolt.seen, () => {
-            if (this._enabled && !victim._gone && !victim.burst)
-                victim.freeze({frame: 'armsUp', look: 0, eyesClosed: false});
-        });
-        effect.cue(bolt.hits, () => {
-            // (The sky over the graves lights up as well.)
-            if (this._enabled && this._weather)
-                sky.flashFrom = sky.clock;
-            this._burst(victim);
-        });
-        victim.freeze({eyesClosed: false});
         this._applyPositions();
         effect.play();
     }
@@ -1744,18 +2408,29 @@ export default class ClaudeMascotsExtension extends Extension {
 
         const px = this._scale;
         const room = (BURST.reach + 8) * px;    // to each side of the body
-        const top = this._ground() - victim.pixelHeight;
+        const width = BODY.width * px + 2 * room;
         const burst = makeBurst(victim.pose, MASCOT_COLORS, flash);
-        const effect = this._addEffect(BURST.seconds, BODY.width * px + 2 * room,
-            (cr, _width, _height, t) => drawBurst(cr, burst, room, top, px, t));
-        effect.absX = victim.absX + BODY.width * px / 2;
+        let effect;
+        if (victim.droppedAt) {
+            // Outside the bar, where you let go of it.
+            const [x, y] = victim.droppedAt;
+            const above = SPLAT_ABOVE * px;
+            effect = this._addLooseEffect(BURST.seconds, x - room, y - above, width,
+                above + (BODY.ground + BODY.cell) * px,
+                (cr, _width, _height, t) => drawBurst(cr, burst, room, above, px, t));
+        } else {
+            const top = this._ground() - victim.pixelHeight;
+            effect = this._addEffect(BURST.seconds, width,
+                (cr, _width, _height, t) => drawBurst(cr, burst, room, top, px, t));
+            effect.absX = victim.absX + BODY.width * px / 2;
+        }
 
-        for (const mascot of this._mascots.values()) {
+        for (const mascot of victim.droppedAt ? [] : this._mascots.values()) {
             // (One that is still on its way in is not there yet.)
-            if (mascot.absX === null || mascot.arriving ||
+            if (mascot.absX === null || mascot.absent ||
                 this._gap(mascot, victim) > NEIGHBOUR_REACH * px)
                 continue;
-            mascot.splash(mascot.absX < victim.absX ? 1 : -1);
+            this._stain(mascot, mascot.absX < victim.absX ? 1 : -1);
         }
 
         // When the mess has landed, the others move up.
@@ -1763,6 +2438,58 @@ export default class ClaudeMascotsExtension extends Extension {
         this._applyPositions();
         effect.play();
         return true;
+    }
+
+    // Blood on a mascot from one that burst (see splash). The wings of a
+    // fallen angel burn a little more each time, and with the fifth its halo
+    // breaks.
+    _stain(mascot, side) {
+        const kills = mascot.design.kills ?? 0;
+        mascot.splash(side);
+        this._makeRoom();
+        if (PROPS[mascot.design.prop]?.burns && kills === BLOOD_FULL - 1 &&
+            !mascot.blaze && this._bursts())
+            this._breakHalo(mascot);
+    }
+
+    _wash(mascot) {
+        mascot.blaze?.finish();
+        mascot.wash();
+        this._makeRoom();
+    }
+
+    // The fifth kill of a fallen angel: one picture behind it and one in
+    // front of it, instead of its own wings (see angel.js).
+    _breakHalo(mascot) {
+        const px = this._scale;
+        const prop = PROPS[mascot.design.prop];
+        const top = this._ground() - mascot.pixelHeight;
+        const paint = front => (cr, _width, _height, t) => {
+            const parts = [];
+            fifthParts((x, y, w, h, colour, alpha) => parts.push([x, y, w, h, colour, alpha]), prop,
+                mascot.design.accent ?? prop.colors[prop.accent], t, front);
+            paintParts(cr, parts, px, FIFTH.room * px, top);
+        };
+        const width = (BODY.width + 2 * FIFTH.room) * px;
+        const behind = this._addEffect(FIFTH.seconds, width, paint(false), mascot);
+        const before = this._addEffect(FIFTH.seconds, width, paint(true));
+        const blaze = {from: this._tick, finish: () => before.destroy()};
+        for (const effect of [behind, before])
+            effect.follow = mascot;
+        before.connect('destroy', () => {
+            if (mascot.blaze !== blaze)
+                return;
+            mascot.blaze = null;
+            if (this._enabled && !mascot._gone)
+                mascot.restartAnimation(this._tick);
+            if (this._effects?.has(behind))
+                behind.destroy();
+        });
+        mascot.blaze = blaze;
+        mascot.advance(this._tick);
+        this._applyPositions();
+        behind.play();
+        before.play();
     }
 
     // ---- graves ---------------------------------------------------------
@@ -1810,7 +2537,7 @@ export default class ClaudeMascotsExtension extends Extension {
         const fields = this._gravesOn() ? this._fields() : null;
         if (!fields)
             return;
-        const relic = makeRelic(victim.design.prop, victim.design.accent);
+        const relic = makeRelic(victim.look, victim.design.accent);
 
         let place = this._graveSpot(relic, fields);
         // No room anywhere: the oldest one that is as far away makes way.
@@ -2393,6 +3120,10 @@ export default class ClaudeMascotsExtension extends Extension {
         return Object.keys(PROPS).filter(name => isOwned(name, unlocked));
     }
 
+    _colorOf({noted}) {
+        return noted.color || colorForFolder(noted.cwd, folderColors(this._settings));
+    }
+
     // The folders that have a look of their own: {path: name of the look}.
     _folderLooks() {
         return this._settings?.get_value('folder-looks').deepUnpack() ?? {};
@@ -2425,7 +3156,7 @@ export default class ClaudeMascotsExtension extends Extension {
 
         const kept = this._lookForFolder(folder);
         if (kept) {
-            design = {prop: kept, accent: null};
+            design = {prop: kept, accent: null, place: this._choosePlace(key)};
             designs.set(key, design);
             return design;
         }
@@ -2434,7 +3165,7 @@ export default class ClaudeMascotsExtension extends Extension {
         let names = this._ownedLooks();
         if (names.some(name => !taken.includes(name)))
             names = names.filter(name => !taken.includes(name));
-        const inUse = [...this._mascots.values()].map(m => m.design.prop);
+        const inUse = [...this._mascots.values()].map(m => m.look);
         const count = name => inUse.filter(used => used === name).length;
         const fewest = Math.min(...names.map(count));
         const free = names.filter(name => count(name) === fewest);
@@ -2442,15 +3173,32 @@ export default class ClaudeMascotsExtension extends Extension {
         design = {
             prop: free[numberFrom(key) % free.length],
             accent: null,   // the colour of the chat, once the note says it
+            place: this._choosePlace(key),
         };
         designs.set(key, design);
         return design;
     }
 
+    // Where a new mascot lives in the title bar: in a place that as few
+    // others as possible have.
+    _choosePlace(key) {
+        const names = Object.keys(PLACES);
+        const count = name =>
+            [...this._mascots.values()].filter(m => m.design.place === name).length;
+        const fewest = Math.min(...names.map(count));
+        const free = names.filter(name => count(name) === fewest);
+        return free[numberFrom(key) % free.length];
+    }
+
     // ---- places ---------------------------------------------------------
 
+    // Where a mascot belongs right now.
+    _placeFor(mascot) {
+        return HOME_STATUSES.includes(mascot.status) ? 'home' : 'corner';
+    }
+
     _assignPlace(mascot) {
-        const place = HOME_STATUSES.includes(mascot.status) ? 'home' : 'corner';
+        const place = this._placeFor(mascot);
         if (mascot.place !== place) {
             this._home = this._home.filter(m => m !== mascot);
             this._corner = this._corner.filter(m => m !== mascot);
@@ -2461,6 +3209,64 @@ export default class ClaudeMascotsExtension extends Extension {
         this._queueLayout();
     }
 
+    // How much room there is for the mascots of a place, up to the clock (or,
+    // if that is not in the middle, up to those in the other place).
+    _roomIn(slot) {
+        const {_leftBox: left, _centerBox: center, _rightBox: right} = Main.panel;
+        const natural = actor => actor.get_preferred_width(-1)[1];
+        const others = box => natural(box) - (slot.get_parent() === box ? natural(slot) : 0);
+        // (The clock is in the middle of the windows, so next to a dock it is
+        // not in the middle of the bar.)
+        if (center.width > 0) {
+            const side = slot.get_parent() === left ? center.x
+                : Main.panel.width - center.x - center.width;
+            return side - others(slot.get_parent());
+        }
+        return Main.panel.width - others(left) - others(right);
+    }
+
+    // Names that do not fit in are cut shorter, the longest ones first. If
+    // too little would be left of them, only the marks are there.
+    _fitTags(slot, mascots) {
+        const named = mascots.filter(m => m.tag);
+        if (!named.length || !slot.get_parent() || !Main.panel.width)
+            return;
+        const gaps = (TAG_GAP + TAG_AFTER) * this._scale;
+        const pad = GAP * this._scale;
+        let room = this._roomIn(slot) - pad - named.length * gaps;
+        for (const mascot of mascots)
+            room -= mascot.pixelWidth + pad;
+
+        const measure = (tag, text) => {
+            if (tag.text !== text)
+                tag.text = text;
+            tag.width = -1;
+            // (Or it is measured in the letters it had before.)
+            tag.ensure_style();
+            return Math.ceil(tag.get_preferred_width(-1)[1]);
+        };
+        let most = 0;           // so wide may a name be
+        const whole = new Map(named.map(m => [m, measure(m.tag, m.tagText)]));
+        const widths = [...whole.values()].sort((a, b) => a - b);
+        widths.forEach((width, i) => {
+            most = Math.floor(room / (widths.length - i));
+            room -= Math.min(width, most);
+        });
+        const marksOnly = most < TAG_LEAST * this._scale;
+        for (const mascot of named) {
+            const {tag} = mascot;
+            const width = !marksOnly ? Math.min(whole.get(mascot), most)
+                : mascot.tagMark ? measure(tag, mascot.tagMark) : 0;
+            const takes = width > 0 ? width + gaps : 0;
+            tag.visible = width > 0;
+            tag.width = width > 0 ? width : -1;
+            if (mascot.tagRoom !== takes) {
+                mascot.tagRoom = takes;
+                this._queueLayout();
+            }
+        }
+    }
+
     // Keep exactly as much room free as the mascots in each place need.
     _updateSlots() {
         const pad = GAP * this._scale;
@@ -2469,9 +3275,10 @@ export default class ClaudeMascotsExtension extends Extension {
             [this._cornerSlot, this._corner],
         ];
         for (const [slot, mascots] of places) {
+            this._fitTags(slot, mascots);
             let width = mascots.length > 0 ? pad : 0;
             for (const mascot of mascots)
-                width += mascot.pixelWidth + pad;
+                width += mascot.pixelWidth + mascot.tagRoom + pad;
             slot.remove_all_transitions();
             if (St.Settings.get().enable_animations && slot.mapped) {
                 slot.ease({
@@ -2545,11 +3352,11 @@ export default class ClaudeMascotsExtension extends Extension {
         let x = homeX + pad;
         for (const mascot of this._home) {
             mascot.targetX = x + mascot.bodyLeft;
-            x += mascot.pixelWidth + pad;
+            x += mascot.pixelWidth + mascot.tagRoom + pad;
         }
         x = cornerX + this._cornerSlot.width;
         for (const mascot of this._corner) {
-            x -= mascot.pixelWidth + pad;
+            x -= mascot.pixelWidth + mascot.tagRoom + pad;
             mascot.targetX = x + mascot.bodyLeft;
         }
         return true;
@@ -2570,6 +3377,9 @@ export default class ClaudeMascotsExtension extends Extension {
         let someoneWalks = false;
 
         for (const mascot of this._mascots.values()) {
+            // (Its place is not free yet.)
+            if (mascot.waits)
+                continue;
             if (mascot.absX === null) {
                 mascot.absX = mascot.targetX;
                 this._spawn(mascot);
@@ -2655,6 +3465,13 @@ export default class ClaudeMascotsExtension extends Extension {
                 mascot.translation_x = x - mascot.shift;
                 mascot.translation_y = bottom - mascot.pixelHeight;
 
+                if (mascot.tag) {
+                    mascot.tag.translation_x = Math.round(mascot.rightEdge - this._layerX) +
+                        TAG_GAP * this._scale;
+                    mascot.tag.translation_y =
+                        Math.round((this._layer.height - mascot.tag.height) / 2);
+                }
+
                 const trail = mascot.trail;
                 if (!trail)
                     continue;
@@ -2671,6 +3488,8 @@ export default class ClaudeMascotsExtension extends Extension {
         }
         this._placeField();
         for (const effect of this._effects) {
+            if (effect.loose)
+                continue;
             // A portal stays behind its mascot.
             if (effect.follow?.absX != null)
                 effect.absX = effect.follow.absX + BODY.width * this._scale / 2;
@@ -2688,7 +3507,10 @@ export default class ClaudeMascotsExtension extends Extension {
             this._tick++;
             for (const mascot of this._mascots.values())
                 mascot.advance(this._tick);
+            for (const bar of this._titleBars.values())
+                bar.advance(this._tick);
             this._stepScene();
+            this._sendRavens();
             // Nobody there, and no weather that moves: it rests.
             if (this._mascots.size > 0 || this._sceneMoves)
                 return GLib.SOURCE_CONTINUE;
@@ -2703,7 +3525,9 @@ export default class ClaudeMascotsExtension extends Extension {
     // is the chat that made the mascot change.
     _playSoundFor(session) {
         const key = SOUND_FOR[session.status];
-        if (!key)
+        // (When a helper agent is finished, its chat reads the report and
+        // makes the sound right after that.)
+        if (!key || (session.agent && session.status === 'done'))
             return;
         // Old news stays silent: what happened before the mascots came
         // (back), for example during the lock screen, or a while ago.
@@ -2735,84 +3559,101 @@ export default class ClaudeMascotsExtension extends Extension {
         // With the menus of the top bar, so it closes like they do.
         Main.panel.menuManager.addMenu(menu);
 
-        // The coins you have, and how many you ever collected. A click
-        // shows what they can buy.
+        // The coins you have. A click shows what they can buy.
         const coins = coinsLeft(this._settings);
         const purse = new PopupMenu.PopupMenuItem(
-            `${coins === 1 ? '1 coin' : `${coins} coins`} · ${coinsEarned()} collected`);
+            coins === 1 ? '1 coin' : `${coins} coins`);
         purse.insert_child_at_index(coinPicture(), 1);
         purse.connect('activate', () => this._openSettings('looks'));
         menu.addMenuItem(purse);
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
+        // The helper agents of this chat that are finished.
+        const finished = this._helpersOf(mascot).filter(s => s.status === 'done');
+        if (finished.length > 0) {
+            menu.addAction(finished.length === 1 ? 'Send the finished agent home'
+                : `Send ${finished.length} finished agents home`, () => this._dismiss(finished));
+            menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        }
+
         // The look of this mascot: the looks you have, as tiles side by
         // side, so there is nothing to scroll. The one it wears has a
         // frame. A click on another one puts that on, and the menu stays
         // open: so they can be tried on, one after the other. Above the
-        // tiles is the name of the one under the mouse.
+        // tiles is the name of the one under the mouse. (For a king these are
+        // the kings, for one of his people those of his court.)
+        const dressed = mascot.design.own !== undefined;
+        const lord = this._lordFor(mascot);
+        const choices = mascot.royal ? KINGS
+            : dressed && lord ? COURTS[this._kingLook(lord)] : this._ownedLooks();
+        const title = mascot.royal ? 'King' : 'Look';
+        const worn = () => dressed ? mascot.design.prop : mascot.look;
         const looks = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
-        const wears = () => PROPS[mascot.design.prop]?.name ?? '';
+        const said = name => `${title} · ${PROPS[name]?.name ?? ''}${this._killsText(name)}`;
         const layout = new Clutter.GridLayout({column_spacing: 2, row_spacing: 2});
         const tiles = new St.Widget({layout_manager: layout, x_expand: true});
         const lookName = new St.Label({
-            text: `Look · ${wears()}`,
+            text: said(worn()),
             style_class: 'claude-mascot-look-name',
         });
         layout.attach(lookName, 0, 0, MENU_LOOKS_ACROSS, 1);
         const buttons = new Map();
         const mark = () => {
             for (const [name, button] of buttons) {
-                if (name === mascot.design.prop)
+                if (name === worn())
                     button.add_style_class_name('worn');
                 else
                     button.remove_style_class_name('worn');
             }
         };
-        this._ownedLooks().forEach((name, i) => {
+        const width = Math.max(...choices.map(name => canvasSize({prop: name}).width), MENU_PICTURE_WIDTH);
+        const across = Math.floor(MENU_LOOKS_ACROSS * MENU_PICTURE_WIDTH / width);
+        choices.forEach((name, i) => {
             const button = new St.Button({
-                child: lookPicture(name),
+                child: lookPicture(name, width),
                 style_class: 'claude-mascot-look',
                 can_focus: true,
                 track_hover: true,
                 accessible_name: PROPS[name].name,
             });
             button.connect('clicked', () => {
-                this._chooseLook(mascot, name);
+                if (dressed)
+                    this._chooseCostume(mascot, name);
+                else
+                    this._chooseLook(mascot, name);
                 mark();
             });
             const say = () => {
-                const shown = button.hover || button.has_key_focus() ? PROPS[name].name : wears();
-                lookName.text = `Look · ${shown}`;
+                const shown = button.hover || button.has_key_focus() ? name : worn();
+                lookName.text = said(shown);
             };
             button.connect('notify::hover', say);
             button.connect('key-focus-in', say);
             button.connect('key-focus-out', say);
-            layout.attach(button, i % MENU_LOOKS_ACROSS,
-                1 + Math.floor(i / MENU_LOOKS_ACROSS), 1, 1);
+            layout.attach(button, i % across, 1 + Math.floor(i / across), 1, 1);
             buttons.set(name, button);
         });
         mark();
         looks.add_child(tiles);
         menu.addMenuItem(looks);
-        menu.addAction('Unlock more looks…', () => this._openSettings('looks'));
 
         // Its folder can keep this look: every Claude that starts there
         // wears it then, and no other mascot does.
-        const folder = mascot.cwd;
+        const folder = dressed ? '' : mascot.cwd;
         if (folder) {
             const keep = new PopupMenu.PopupSwitchMenuItem(
-                `Keep this look for “${this._folderName(folder)}”`,
-                this._lookForFolder(folder) === mascot.design.prop);
+                `Keep look for “${this._folderName(folder)}”`,
+                this._lookForFolder(folder) === mascot.look);
             keep.connect('toggled', (_item, on) => {
                 if (this._settings)
-                    this._keepLook(folder, on ? mascot.design.prop : null);
+                    this._keepLook(folder, on ? mascot.look : null);
             });
             menu.addMenuItem(keep);
         }
 
         // Blood from the mascots that burst next to it.
         if (mascot.bloody)
-            menu.addAction('Wash off the blood', () => mascot.wash());
+            menu.addAction('Wash off the blood', () => this._wash(mascot));
 
         const sounds = new PopupMenu.PopupSwitchMenuItem('Sounds',
             this._settings.get_boolean('sounds-enabled'));
@@ -2855,10 +3696,29 @@ export default class ClaudeMascotsExtension extends Extension {
             this._keepLook(mascot.cwd, name);
     }
 
+    // The same for a king, or one of his people. Only this one changes (and
+    // with a king all who work for him), and only for as long as it is there.
+    _chooseCostume(mascot, name) {
+        if (this._mascots?.get(mascot.key) !== mascot)
+            return;
+        if (mascot.royal)
+            mascot.design.king = name;
+        else
+            mascot.design.chosen = name;
+        this._crownKings();
+        this._updateTitleBars();
+    }
+
     _setLook(mascot, name) {
         if (this._mascots?.get(mascot.key) !== mascot)
             return;
+        if (mascot.design.own !== undefined) {
+            // (A king, or one of his people: it is for later.)
+            mascot.design.own = name;
+            return;
+        }
         mascot.setProp(name);
+        this._updateTitleBars();
         // It may be wider or narrower now: make room and line up again.
         this._updateSlots();
         this._queueLayout();
@@ -2868,6 +3728,127 @@ export default class ClaudeMascotsExtension extends Extension {
     _openSettings(page) {
         this._settings?.set_string('prefs-page', page);
         this.openPreferences();
+    }
+
+    // ---- dragging a mascot out of the bar -------------------------------
+
+    // A mascot can be taken with the mouse. Let go of outside the bar, it
+    // bursts there. Let go of in the bar (or with Esc) it goes back to its
+    // place.
+    _makeDraggable(mascot) {
+        mascot._delegate = {
+            getDragActor: () => this._beginDrag(mascot),
+            getDragActorSource: () => mascot,
+        };
+
+        // From the moment it is pressed, the mouse belongs to it. (Else it
+        // is lost to the window below the bar, if you pull so fast that the
+        // mouse is there before this counts as dragging. GNOME up to 48 does
+        // this by itself.)
+        let grab = null;
+        const letGo = () => {
+            grab?.dismiss();
+            grab = null;
+        };
+        mascot.connect('captured-event', (_mascot, event) => {
+            const type = event.type();
+            if (type === Clutter.EventType.BUTTON_PRESS &&
+                event.get_button() === Clutter.BUTTON_PRIMARY)
+                grab ??= global.stage.grab(mascot);
+            else if (type === Clutter.EventType.BUTTON_RELEASE)
+                letGo();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        mascot.connect('destroy', letGo);
+
+        const draggable = DND.makeDraggable(mascot);
+        draggable.connect('drag-begin', letGo);
+        // (Called when all is over: a picture that was not dropped outside
+        // has slid back to its place by then.)
+        draggable.connect('drag-end', () => {
+            if (this._drag?.mascot !== mascot)
+                return;
+            const {droppedAt} = this._drag;
+            this._endDrag();
+            if (droppedAt) {
+                mascot.droppedAt = droppedAt;
+                mascot.freeze(RUNNING);
+                this._kill(mascot);
+            }
+        });
+    }
+
+    // The mascot leaves the bar: a picture of it hangs on the mouse instead,
+    // and runs with its legs in the air. Returns that picture.
+    _beginDrag(mascot) {
+        this._endDrag();
+        this._hideTip();
+        mascot.attack?.finish();
+        this._hurry(mascot);
+        mascot.remove_all_transitions();
+        mascot.set_scale(1, 1);
+        mascot.held = true;
+        mascot.opacity = 0;
+
+        let n = 0;
+        const picture = new St.DrawingArea({reactive: false});
+        picture.set_size(mascot.pixelWidth, mascot.pixelHeight);
+        picture.connect('repaint', () => {
+            const cr = picture.get_context();
+            const [width, height] = picture.get_surface_size();
+            const pose = {
+                ...RUNNING,
+                frame: n % 2 ? 'walkB' : 'walkA',
+                look: Math.floor(n / 4) % 2 ? 1 : -1,
+                time: n,
+                spin: n,
+            };
+            drawSprite(cr, width, height, pose, MASCOT_COLORS, mascot.shown);
+            cr.$dispose();
+        });
+        const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TICK_MS, () => {
+            n++;
+            picture.queue_repaint();
+            return GLib.SOURCE_CONTINUE;
+        });
+
+        const drag = {mascot, picture, droppedAt: null};
+        picture.connect('destroy', () => {
+            GLib.source_remove(id);
+            drag.picture = null;
+        });
+        drag.monitor = {
+            dragDrop: () => {
+                const [x, y] = picture.get_transformed_position();
+                const [, barY] = Main.panel.get_transformed_position();
+                const feet = y + BODY.ground * this._scale;
+                const out = PULLED_OUT * this._scale;
+                if (feet > barY + Main.panel.height + out || feet < barY - out) {
+                    drag.droppedAt = [x + mascot.bodyLeft, y];
+                    // (It does not slide back.)
+                    picture.hide();
+                }
+                return DND.DragDropResult.CONTINUE;
+            },
+        };
+        DND.addDragMonitor(drag.monitor);
+        this._drag = drag;
+        return picture;
+    }
+
+    // It is no longer in your hand. If its picture is still there, it goes.
+    _endDrag() {
+        const drag = this._drag;
+        if (!drag)
+            return;
+        this._drag = null;
+        DND.removeDragMonitor(drag.monitor);
+        drag.mascot.held = false;
+        // (One that was dropped outside is not seen in the bar again.)
+        if (!drag.droppedAt) {
+            drag.mascot.opacity = 255;
+            drag.picture?.destroy();
+        }
     }
 
     // ---- windows --------------------------------------------------------
@@ -2891,6 +3872,15 @@ export default class ClaudeMascotsExtension extends Extension {
             if (!known && !CLAUDE_WINDOWS.test(window.get_wm_class() ?? ''))
                 return;
             lastWindow.background = id;
+        } else {
+            // A message can also arrive while you look at another Claude
+            // (one that had to wait until this chat was free). So a chat
+            // whose window is known does not move to the window of another.
+            const own = windowIds.get(session.id);
+            const taken = [...this._sessions.values()].some(other => other !== session &&
+                !other.background && windowIds.get(other.id) === id);
+            if (own && own !== id && taken && this._windows().some(w => w.get_id() === own))
+                return;
         }
         lastWindow.any = id;
         windowIds.set(session.id, id);
@@ -2953,6 +3943,51 @@ export default class ClaudeMascotsExtension extends Extension {
         const active = inFront.find(m => m.usedAt === latest);
         for (const mascot of this._mascots.values())
             mascot.setActive(mascot === active);
+        for (const [id, bar] of this._titleBars)
+            bar.setFront(id === front?.get_id());
+    }
+
+    // If it is switched on, every terminal window with a Claude in it has
+    // its mascot in the title bar as well (see titlebar.js). If several
+    // mascots share a window, it is the one you last wrote to.
+    _updateTitleBars() {
+        const living = new Map();   // window id -> its mascot
+        if (this._settings?.get_boolean('title-bar')) {
+            for (const mascot of this._mascots.values()) {
+                const other = living.get(mascot.windowId);
+                if (mascot.windowId && (!other || mascot.usedAt > other.usedAt))
+                    living.set(mascot.windowId, mascot);
+            }
+        }
+
+        const usage = usageNow(this._usage);
+        const front = global.display.focus_window?.get_id();
+        for (const actor of global.get_window_actors()) {
+            const window = actor.meta_window;
+            const mascot = window && ROOMY_WINDOWS.test(window.get_wm_class() ?? '')
+                ? living.get(window.get_id()) : null;
+            if (!mascot)
+                continue;
+            const id = window.get_id();
+            let bar = this._titleBars.get(id);
+            if (!bar) {
+                this._desktop ??= new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+                bar = new TitleBar(window, actor, this._scale, this._desktop);
+                bar.setFront(id === front);
+                this._titleBars.set(id, bar);
+                // (It goes with its window.)
+                bar.connect('destroy', () => this._titleBars?.delete(id));
+            }
+            bar.live(mascot, usage);
+            living.delete(id);
+            bar.wanted = true;
+        }
+        for (const bar of [...this._titleBars.values()]) {
+            if (!bar.wanted)
+                bar.destroy();
+            else
+                bar.wanted = false;
+        }
     }
 
     // If it is switched on, a window with a Claude in it takes a soft shade
@@ -2964,7 +3999,9 @@ export default class ClaudeMascotsExtension extends Extension {
             const latest = new Map();
             for (const session of this._sessions.values()) {
                 const id = session.windowId;
-                const used = session.usedAt || session.stamp || 0;
+                // (Not when it last did something: a chat that finishes in
+                // the background must not take over the colour.)
+                const used = session.usedAt;
                 if (id && isTint(session.color) && used >= (latest.get(id) ?? 0)) {
                     latest.set(id, used);
                     colours.set(id, session.color);
@@ -2986,6 +4023,14 @@ export default class ClaudeMascotsExtension extends Extension {
         if (window) {
             this._hideTip();
             Main.activateWindow(window);
+            // (For a helper agent, whatever it does, that is the window of
+            // its chat. There is no other view of it.) A finished one has
+            // done its part then.
+            if (this._isHelper(mascot))
+                this._dismiss(mascot.sessions);
+        } else if (this._isHelper(mascot)) {
+            this._showTip(mascot,
+                'I don’t know the window of this agent yet. Type something in its chat once.');
         } else if (mascot.key === 'background') {
             this._showTip(mascot,
                 'These chats run in the background. Open them with “claude agents” in a terminal.');
@@ -3004,6 +4049,31 @@ export default class ClaudeMascotsExtension extends Extension {
     // What the label says: the folder and the status, or how many chats the
     // mascot stands for and what they are doing.
     _tipText(mascot) {
+        if (this._isHelper(mascot))
+            return this._helperText(mascot.sessions[0]);
+
+        // Whoever has helper agents: who they are, and what they are doing.
+        const helpers = this._helpersOf(mascot);
+        if (helpers.length > 0) {
+            const busy = helpers.some(s => s.status === 'working');
+            const own = mascot.status === 'done' && busy
+                ? `${this._folderName(mascot.cwd)} · your turn${this._lengthText(mascot)}`
+                : this._chatText(mascot);
+            return [own, ...helpers.map(s => this._helperText(s))].join('\n');
+        }
+        return this._chatText(mascot);
+    }
+
+    _helperText({name, status, stamp}) {
+        const time = howLong(stamp);
+        return (TAG_MARKS[status] ?? '') + (name || 'Agent') + {
+            working: time ? ` · working for ${time}` : ' · working…',
+            done: time ? ` · finished ${time} ago` : ' · just finished',
+            waiting: time ? ` · needs you, for ${time}` : ' · needs you',
+        }[status];
+    }
+
+    _chatText(mascot) {
         // Spare background chats that were never used do not count.
         const chats = mascot.sessions.filter(s =>
             !(s.background && s.status === 'idle'));
@@ -3015,12 +4085,19 @@ export default class ClaudeMascotsExtension extends Extension {
                 if (n > 0)
                     parts.push(`${n} ${COUNT_TEXT[status]}`);
             }
-            return `${chats.length} chats · ${parts.join(', ')}${this._lengthText(mascot)}`;
+            return `${chats.length} chats · ${parts.join(', ')}${this._lengthText(mascot)}` +
+                this._killsText(mascot.design.prop);
         }
 
         const folder = this._folderName(mascot.cwd);
         return `${folder} · ${STATUS_TEXT[mascot.status] ?? mascot.status}` +
-            this._lengthText(mascot);
+            this._lengthText(mascot) + this._killsText(mascot.design.prop);
+    }
+
+    // How many this look has killed, if it counts them (see chests.js).
+    _killsText(look) {
+        const kills = killsOf(this._settings, look);
+        return kills === 0 ? '' : kills === 1 ? ' · 1 kill' : ` · ${kills} kills`;
     }
 
     // How long the chat is (the longest, if there are several), for the
@@ -3045,6 +4122,8 @@ export default class ClaudeMascotsExtension extends Extension {
             style_class: 'dash-label claude-mascot-tip',
             text: text ?? this._tipText(mascot),
         });
+        if (tip.text.includes('\n'))
+            tip.add_style_class_name('list');
         Main.uiGroup.add_child(tip);
 
         const monitor = Main.layoutManager.primaryMonitor;

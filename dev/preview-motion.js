@@ -25,6 +25,7 @@ import {drawBolt, drawDust, makeBolt, makeDust} from '../claude-mascots@tom.loca
 import {
     RELICS, drawRelic, isFar, makeRelic, relicFrame, relicSize,
 } from '../claude-mascots@tom.local/graves.js';
+import {HEIGHT, PLACES, drawLife, drawPlace, placeWidth} from '../claude-mascots@tom.local/places.js';
 import {
     BODY, CHAT_COLORS, MASCOT_COLORS, PROPS, addBlood, bodyLeft, canvasSize, drawSprite,
     landingPose, spriteGrid,
@@ -552,7 +553,7 @@ function galleryScene({name, title, note = '', kinds}) {
 // Lightning as the top bar makes it: bright, dark for a moment, bright again.
 const flashAt = (t, at) => (t >= at && t < at + 0.1) || (t >= at + 0.2 && t < at + 0.3) ? 1 : 0;
 
-const free = Object.keys(PROPS).filter(name => !PROPS[name].price);
+const free = Object.keys(PROPS).filter(name => !PROPS[name].price && !PROPS[name].royal);
 const paid = Object.keys(PROPS).filter(name => PROPS[name].price);
 const scenes = [
     shotScene({name: 'shot-crush', title: 'New: the bones of the necromancer',
@@ -580,6 +581,15 @@ const scenes = [
     shotScene({name: 'shot-slash-far', title: 'The cut of the samurai, from the right',
         note: 'In the colour of a chat.', prop: 'samurai', distance: 640,
         accent: CHAT_COLORS.pink, way: -1}),
+    shotScene({name: 'shot-spear', title: 'New: Zeus throws his thunderbolt', prop: 'zeus'}),
+    shotScene({name: 'shot-spear-far', title: 'The thunderbolt, from the right',
+        note: 'In the colour of a chat.', prop: 'zeus', distance: 640,
+        accent: CHAT_COLORS.blue, way: -1}),
+    shotScene({name: 'shot-worm', title: 'New: the sandworm of the desert nomad', prop: 'nomad'}),
+    shotScene({name: 'shot-worm-near', title: 'The sandworm, with little room', prop: 'nomad',
+        distance: 60}),
+    shotScene({name: 'shot-worm-far', title: 'The sandworm, from the right', prop: 'nomad',
+        distance: 640, way: -1}),
     shotScene({name: 'shot-hellfire', title: 'New: the fire of the demon',
         note: 'It runs along the ground to the other one, and the ground blows up.',
         prop: 'demon'}),
@@ -587,7 +597,7 @@ const scenes = [
         note: 'From the right, in the colour of a chat.', prop: 'demon', distance: 640,
         accent: CHAT_COLORS.blue, way: -1}),
     dustScene({name: 'fate-dust', title: 'New: turned to dust',
-        note: 'A stroke of fate, like the lightning. The wind blows to where the bar is longer.'}),
+        note: 'A stroke of fate, when nobody is there to kill it. The wind blows to where the bar is longer.'}),
     dustScene({name: 'fate-dust-left', title: 'Turned to dust, the other way',
         note: 'A fallen angel in a red chat.', prop: 'fallenAngel', accent: CHAT_COLORS.red, way: -1}),
     fallScene({name: 'spawn-fall', title: 'New: the fallen angel falls out of the sky',
@@ -600,17 +610,17 @@ const scenes = [
             'it loses a feather from its torn wing. Then the same in a chat that is red, ' +
             'and in one that is cyan.',
         prop: 'fallenAngel', accents: [null, CHAT_COLORS.red, CHAT_COLORS.cyan]}),
-    fateScene({name: 'fate-lightning', title: 'New: struck by lightning, across the whole bar',
-        note: 'Two bolts come in from the two ends of the bar and meet in the mascot. ' +
+    fateScene({name: 'fate-lightning', title: 'Not used now: struck by lightning, across the whole bar',
+        note: 'Kept for a character to come. Two bolts come in from the two ends of the bar and meet in the mascot. ' +
             'Use 1/4 speed to see the steps.'}),
     fateScene({name: 'fate-lightning-right', title: 'Struck by lightning, a mascot in the corner',
         note: 'Another bolt: each one is made up anew.', at: 990, seed: 11}),
     fateScene({name: 'fate-lightning-close', title: 'Struck by lightning, from close by',
         note: 'A piece of 360 pixels of the bar, so the bolt itself can be seen well.',
         at: 170, seed: 7, length: 360, buttons: false}),
-    shotScene({name: 'shot-unholy', title: 'New: the beam of the fallen angel',
-        note: 'The beam of the halo, in the violet of its wings.', prop: 'fallenAngel'}),
-    shotScene({name: 'shot-unholy-far', title: 'The beam of the fallen angel, right across the bar',
+    shotScene({name: 'shot-unholy', title: 'New: the wings of the fallen angel',
+        note: 'Its feathers fly over and become two wings around the other one. They close, and are torn open.', prop: 'fallenAngel'}),
+    shotScene({name: 'shot-unholy-far', title: 'The wings of the fallen angel, right across the bar',
         note: 'From the right, in the colour of a chat.', prop: 'fallenAngel', distance: 640,
         accent: CHAT_COLORS.red, way: -1}),
     looksScene({name: 'looks-blue', title: 'Looks in the colour of a chat',
@@ -710,6 +720,34 @@ const scenes = [
     shotScene({name: 'shot-plasma', title: 'Plasma (potion)', prop: 'potion'}),
     shotScene({name: 'shot-orb', title: 'Magic orb', prop: 'orb'}),
 ];
+
+// ---- the places in the title bar ----------------------------------------------
+
+// All five ages of a place side by side, from new to nearly all used up.
+function placeScene(name, prop, colour) {
+    const design = {prop, accent: CHAT_COLORS[colour]};
+    const each = placeWidth(name, design) + 14;
+    return {
+        name: `place-${name}`, title: `Title bar: ${PLACES[name].name}`,
+        note: 'Used up: 0 to 25 %, to 50 %, to 75 %, to 90 %, and more.',
+        width: each * 5, height: HEIGHT + 6, seconds: 14, fps: TICKS, back: [0.18, 0.18, 0.20],
+        draw(cr, t) {
+            const tick = Math.round(t * TICKS);
+            const pose = {frame: Math.floor(tick / 4) % 2 ? 'workB' : 'workA', lift: 0,
+                eyesClosed: tick % 47 < 2, look: 0, twinkle: false, time: tick, spin: tick * 2.4,
+                busy: true};
+            for (let age = 0; age < 5; age++) {
+                cr.save();
+                cr.translate(7 + age * each, 3);
+                drawPlace(cr, 1, name, age, design.accent);
+                drawLife(cr, 1, name, age, design.accent, Math.floor(tick / 2), pose, design);
+                cr.restore();
+            }
+        },
+    };
+}
+scenes.push(placeScene('castle', 'crown', 'red'), placeScene('tree', 'wizardHat', 'purple'),
+    placeScene('camp', 'sword', 'cyan'));
 
 // ---- every scene into a file, and the page -----------------------------------
 

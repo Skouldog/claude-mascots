@@ -37,15 +37,31 @@
       <summary>The looks that were unlocked with coins</summary>
     </key>
 
+    <!-- (Can be below 0: for a look that a chest holds twice you get coins back.) -->
     <key name="coins-spent" type="i">
+      <default>0</default>
+      <summary>How many coins were spent on looks and chests</summary>
+    </key>
+
+    <key name="chests-dry" type="i">
       <range min="0"/>
       <default>0</default>
-      <summary>How many coins were spent on looks</summary>
+      <summary>How many chests in a row had no legendary look in them</summary>
+    </key>
+
+    <key name="kills" type="a{su}">
+      <default>{}</default>
+      <summary>How many mascots the legendary looks have killed (name of the look, how many)</summary>
     </key>
 
     <key name="folder-looks" type="a{ss}">
       <default>{}</default>
       <summary>Folders whose Claudes always wear the same look (path of the folder, name of the look)</summary>
+    </key>
+
+    <key name="folder-colors" type="a{ss}">
+      <default>{}</default>
+      <summary>Folders whose chats begin with a colour (path of the folder, name of the colour as in /color)</summary>
     </key>
 
     <key name="spawn-animation" type="s">
@@ -74,6 +90,11 @@
       <summary>A window with a Claude in it takes a soft shade of the colour of its chat (/color), title bar and all</summary>
     </key>
 
+    <key name="title-bar" type="b">
+      <default>false</default>
+      <summary>The mascot also stands in the title bar of its terminal window, in a small place that falls apart as your usage limit fills up, with two lines for the limits</summary>
+    </key>
+
     <key name="graves" type="b">
       <default>false</default>
       <summary>A mascot that bursts leaves a grave in the top bar, until you log out</summary>
@@ -90,14 +111,9 @@
       <summary>How see-through the weather is behind the clock and the buttons of the top bar, in percent (0: as thick as over the graves, 100: there is none)</summary>
     </key>
 
-    <key name="ranged" type="b">
-      <default>false</default>
-      <summary>A mascot is shot from afar, by one whose look can do that (a bow, a magic staff, a pistol, a halo and more); the mascot next to it only strikes it when nobody can shoot</summary>
-    </key>
-
     <key name="fate" type="b">
       <default>false</default>
-      <summary>A mascot with nobody next to it is struck by lightning that crosses the whole top bar, or turns to dust, instead of bursting by itself</summary>
+      <summary>A mascot that nobody is there to kill turns to dust, instead of bursting by itself</summary>
     </key>
 
     <key name="chains" type="b">
@@ -115,6 +131,28 @@
       <range min="1" max="2000"/>
       <default>500</default>
       <summary>How long a chat has to be for the ball, in thousands of tokens</summary>
+    </key>
+
+    <key name="king" type="b">
+      <default>true</default>
+      <summary>A chat that starts other chats, or has helper agents in the background, wears a big crown; each of those has a mascot of its own, and a raven sits on those that work</summary>
+    </key>
+
+    <key name="king-look" type="s">
+      <choices>
+        <choice value="shadowKing"/>
+        <choice value="boneKing"/>
+        <choice value="ravenKing"/>
+        <choice value="fallenKing"/>
+        <choice value="king"/>
+      </choices>
+      <default>'shadowKing'</default>
+      <summary>What a king wears; his raven and all who work for him go with it</summary>
+    </key>
+
+    <key name="agent-names" type="b">
+      <default>true</default>
+      <summary>A short name stands next to the mascot of every helper agent</summary>
     </key>
 
     <key name="prefs-page" type="s">

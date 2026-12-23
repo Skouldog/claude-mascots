@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Removes Claude Mascots again: the hooks in Claude Code's settings.json
-# (a backup of the file is made first), the extension, its status notes, its
+# (a backup of the file is made first), the usage helper, the extension, its status notes, its
 # settings, and the coins with the looks they unlocked.
 #
 #   ./uninstall.sh
@@ -82,6 +82,12 @@ if command -v jq >/dev/null 2>&1 &&
     new=$(printf '%s' "$current" | jq -c --arg u "$UUID" 'map(select(. != $u))')
     [ "$current" = "$new" ] || gsettings set org.gnome.shell enabled-extensions "$new"
     ok "extension switched off"
+fi
+
+helper="$claude_dir/skills/mascots-usage"
+if grep -qs 'Claude Mascots' "$helper/.claude-plugin/plugin.json"; then
+    rm -rf "$helper"
+    ok "usage helper removed from $helper"
 fi
 
 if [ -e "$dest" ] || [ -L "$dest" ]; then

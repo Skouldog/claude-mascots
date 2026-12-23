@@ -5,12 +5,14 @@
 #
 #   test-desktop.sh start            start (or restart) it with the current code
 #   test-desktop.sh stop             stop it and everything it started
-#   test-desktop.sh note ID STATUS [EVENT] [FOLDER] [COLOUR] [KIND] [PID] [SOURCE] [TOKENS]
+#   test-desktop.sh note ID STATUS [EVENT] [FOLDER] [COLOUR] [KIND] [PID] [SOURCE] [TOKENS] [BY]
 #                                    fake a Claude session (STATUS: idle, working,
 #                                    done, waiting, or "gone" to end it; KIND: bg
 #                                    for a background chat; SOURCE: how it began,
 #                                    "clear" for a chat that follows /clear;
-#                                    TOKENS: how long the chat is, for the chain)
+#                                    TOKENS: how long the chat is, for the chain;
+#                                    BY: the ID of the session that started it;
+#                                    with the EVENT "Job" a raven flies)
 #   test-desktop.sh set KEY VALUE    change a setting of the mascots (see the
 #                                    schema), for example: set graves true
 #   test-desktop.sh shot NAME [X Y W H]
@@ -121,9 +123,9 @@ note)
     else
         jq -cn --arg id "$2" --arg status "$3" --arg event "${4:-Test}" \
             --arg cwd "${5:-$HOME/Example}" --arg color "${6:-}" --arg kind "${7:-}" \
-            --arg source "${9:-}" --argjson pid "${8:-0}" --argjson ctx "${10:-0}" \
+            --arg source "${9:-}" --arg by "${11:-}" --argjson pid "${8:-0}" --argjson ctx "${10:-0}" \
             --argjson ts "$(date +%s%3N)" \
-            '{session_id: $id, status: $status, event: $event, source: $source, cwd: $cwd, color: $color, kind: $kind, pid: $pid, ctx: $ctx, ts: $ts}' \
+            '{session_id: $id, status: $status, event: $event, source: $source, cwd: $cwd, color: $color, kind: $kind, by: $by, pid: $pid, ctx: $ctx, ts: $ts}' \
             > "$d/.$2.tmp" && mv -f "$d/.$2.tmp" "$d/$2.json"
     fi
     ;;

@@ -12,10 +12,14 @@
 import Cairo from 'cairo';
 
 import {waved} from './cloth.js';
+import {FIRE_ROOM, emberParts, fireParts} from './angel.js';
 import {filmParts, filmSize, isFine, paintFilm} from './films.js';
 import COIN_FILM from './films/coin.js';
 import HALO_FILM from './films/halo.js';
 import ORB_FILM from './films/orb.js';
+import {BIRD_OF, COSTUMES} from './court.js';
+import {BLOOD, painter} from './painter.js';
+import {RAVEN_ROOM, ravenParts, ravenStep} from './royal.js';
 
 export const COLS = 12;
 export const ROWS = 9;
@@ -172,8 +176,10 @@ export const CHAT_COLORS = {
  * every material has a few shades, with the light from the upper left.
  *
  *   name     what it is called in the menu and in the settings
- *   price    how many coins it costs to unlock. Without a price it is free
+ *   tier     how rare it is in the chests (see chests.js). Without one it is free
  *            and there from the start.
+ *   royal    true: nobody can choose or unlock it, only the king wears it
+ *            (see royal.js)
  *   on       'head': a hat, 24 pixels wide like the mascot
  *            'hand': something to hold in the right hand
  *            'back': something on its back, like wings. It is painted
@@ -298,6 +304,41 @@ export const PROPS = {
         ],
         every: 2,
         rest: 30,
+    },
+    // The crown of the king: the chat that starts other chats (royal.js).
+    // Nobody can choose it.
+    king: {
+        name: 'Golden king',
+        royal: true,
+        on: 'head',
+        colors: {
+            Y: [1.00, 0.95, 0.66], y: GOLD, z: [0.80, 0.56, 0.20], Z: [0.55, 0.35, 0.14], w: WHITE,
+            r: [0.86, 0.16, 0.24],
+        },
+        accent: 'r',
+        tints: {R: 0.45, q: -0.35},
+        sink: 3,
+        art: [
+            '...........Yy...........',
+            'Y....Y.....Yy.....Y....Y',
+            'Yy...Yy...YYyz...Yy...yz',
+            '.Yy..Yyz..YRrz..YYz..yz.',
+            '.Yyy.YYyz.YRrz..Yyz.yyz.',
+            '.YYyyYyyzYYrqzzYYyzyyyz.',
+            '..YyyyyyyYyrqyzyyyyyyz..',
+            '..YYyyyyyyyyyyyyyyyyzz..',
+            '..YyRryyyyRrrqyyyyRqyZ..',
+            '..YyrqyyyyyrqyyyyyrqzZ..',
+            '...ZzzzzzzzzzzzzzzzzZ...',
+        ],
+        // Its stones glint, one after the other.
+        frames: [
+            [[4, 8, 'w']],
+            [[11, 3, 'w']],
+            [[18, 8, 'w']],
+        ],
+        every: 2,
+        rest: 26,
     },
     darkHelmet: {
         name: 'Dark helmet',
@@ -511,7 +552,7 @@ export const PROPS = {
 
     torch: {
         name: 'Torch',
-        price: 100,
+        tier: 'common',
         on: 'hand',
         colors: {
             o: [0.965, 0.490, 0.180],
@@ -583,7 +624,7 @@ export const PROPS = {
     },
     mushroomCap: {
         name: 'Mushroom cap',
-        price: 150,
+        tier: 'common',
         on: 'head',
         colors: {
             r: [0.871, 0.255, 0.275],
@@ -607,7 +648,7 @@ export const PROPS = {
     },
     whip: {
         name: 'Whip',
-        price: 200,
+        tier: 'common',
         on: 'hand',
         colors: {l: [0.690, 0.455, 0.275], h: [0.30, 0.21, 0.18], H: [0.46, 0.33, 0.26]},
         accent: 'l',
@@ -639,7 +680,7 @@ export const PROPS = {
     },
     shield: {
         name: 'Shield',
-        price: 300,
+        tier: 'common',
         on: 'hand',
         colors: {
             S: STEEL_LIT, s: STEEL, d: STEEL_DARK,
@@ -675,7 +716,7 @@ export const PROPS = {
     },
     jesterHat: {
         name: 'Jester hat',
-        price: 400,
+        tier: 'common',
         on: 'head',
         colors: {
             r: [0.871, 0.255, 0.275],
@@ -707,7 +748,7 @@ export const PROPS = {
     },
     axe: {
         name: 'Battle axe',
-        price: 500,
+        tier: 'common',
         on: 'hand',
         colors: {s: STEEL, m: STEEL_MID, N: WOOD_LIT, n: WOOD_DARK, w: WHITE},
         accent: 's',
@@ -745,7 +786,7 @@ export const PROPS = {
     },
     pistol: {
         name: 'Pistol',
-        price: 650,
+        tier: 'rare',
         on: 'hand',
         colors: {
             S: [0.66, 0.69, 0.78], s: [0.44, 0.47, 0.57], d: [0.29, 0.31, 0.40],
@@ -782,7 +823,7 @@ export const PROPS = {
     },
     banner: {
         name: 'Banner',
-        price: 800,
+        tier: 'rare',
         on: 'hand',
         colors: {f: [0.871, 0.255, 0.275], Y: GOLD_LIT, y: GOLD, N: WOOD_LIT, n: WOOD_DARK},
         accent: 'f',
@@ -820,7 +861,7 @@ export const PROPS = {
     },
     knightHelmet: {
         name: 'Knight helmet',
-        price: 1000,
+        tier: 'rare',
         on: 'head',
         colors: {
             S: STEEL_LIT, s: STEEL, m: STEEL_MID, d: STEEL_DARK, D: STEEL_DEEP,
@@ -856,7 +897,7 @@ export const PROPS = {
     },
     sunCrown: {
         name: 'Sun crown',
-        price: 1500,
+        tier: 'rare',
         on: 'head',
         colors: {y: GOLD},
         accent: 'y',
@@ -884,7 +925,7 @@ export const PROPS = {
     },
     halo: {
         name: 'Halo',
-        price: 2500,
+        tier: 'epic',
         on: 'head',
         colors: {y: [1.000, 0.850, 0.200]},    // gold, if the chat has no colour
         accent: 'y',
@@ -894,7 +935,7 @@ export const PROPS = {
     },
     fallenAngel: {
         name: 'Fallen angel',
-        price: 3000,
+        tier: 'legendary',
         on: 'back',
         colors: {
             l: [0.62, 0.52, 0.88],      // the sheen on its black feathers
@@ -905,6 +946,7 @@ export const PROPS = {
         },
         accent: 'l',
         tints: {m: -0.5, k: -0.7, K: -0.82},
+        burns: true,
         left: 6,
         sink: 18,
         art: [
@@ -950,7 +992,7 @@ export const PROPS = {
     },
     samurai: {
         name: 'Samurai',
-        price: 1800,
+        tier: 'epic',
         on: 'head',
         colors: {
             Y: GOLD_LIT, y: GOLD, z: GOLD_DARK, w: WHITE,
@@ -990,7 +1032,7 @@ export const PROPS = {
     },
     necroStaff: {
         name: 'Necromancer',
-        price: 1200,
+        tier: 'rare',
         on: 'hand',
         colors: {
             B: [0.93, 0.91, 0.82],      // bone
@@ -1046,7 +1088,7 @@ export const PROPS = {
     },
     demon: {
         name: 'Demon',
-        price: 2200,
+        tier: 'epic',
         on: 'back',
         colors: {
             r: [0.80, 0.16, 0.19],      // the skin of its wings, and its tail
@@ -1095,6 +1137,111 @@ export const PROPS = {
         every: 3,
         rest: 26,
     },
+    zeus: {
+        name: 'Zeus',
+        tier: 'legendary',
+        on: 'hand',
+        colors: {y: [1.00, 0.75, 0.16], w: WHITE},
+        accent: 'y',
+        tints: {W: 0.85, Y: 0.42, z: -0.28, Z: -0.5},
+        x: 20,
+        grip: 11,
+        art: [
+            '.......YYYz.',
+            '......YWYyz.',
+            '......YWyz..',
+            '.....YWYyz..',
+            '.....YWyz...',
+            '....YWYyz...',
+            '....YWyz....',
+            '...YWYyYYYz.',
+            '...YWWWWyz..',
+            '..YYYYWYyz..',
+            '..zzzYWyz...',
+            '....YWYz....',
+            '....YWyz....',
+            '...YWWYYYz..',
+            '...YYYWyz...',
+            '...zzYWz....',
+            '....YWz.....',
+            '....YYz.....',
+            '...YYz......',
+            '...Yz.......',
+            '...z........',
+        ],
+        // It crackles.
+        frames: [
+            [[3, 1, 'Y'], [4, 2, 'W'], [3, 3, 'Y'], [4, 4, 'y'], [10, 11, 'Y'], [9, 12, 'W'], [10, 13, 'y']],
+            [[2, 2, 'y'], [3, 4, 'W'], [2, 5, 'Y'], [11, 9, 'Y'], [10, 10, 'W'], [11, 11, 'Y'], [10, 12, 'y'],
+                [8, 17, 'Y'], [7, 16, 'W']],
+            [[11, 3, 'Y'], [10, 4, 'W'], [11, 5, 'Y'], [10, 6, 'y'], [8, 16, 'W'], [9, 17, 'Y'], [8, 18, 'y'],
+                [1, 14, 'Y'], [2, 15, 'W'], [1, 16, 'y']],
+            [[11, 2, 'y'], [11, 4, 'W'], [2, 16, 'Y'], [1, 17, 'W'], [2, 18, 'Y']],
+        ],
+        every: 1,
+        rest: 9,
+        twinkle: {y: 'Y', z: 'y'},
+    },
+    nomad: {
+        name: 'Desert nomad',
+        tier: 'legendary',
+        on: 'head',
+        colors: {
+            S: [0.96, 0.86, 0.64],      // sand-coloured cloth
+            s: [0.84, 0.70, 0.47],
+            d: [0.65, 0.50, 0.33],
+            D: [0.45, 0.33, 0.24],
+            K: [0.20, 0.13, 0.12],
+            O: [0.20, 0.10, 0.08, 0.35],    // the shadow of the hood on its face
+            i: [0.25, 0.42, 0.62],      // the cloth over its mouth
+        },
+        accent: 'i',
+        tints: {I: 0.32, j: -0.3, J: -0.52},
+        sink: 14,
+        peeks: true,
+        art: [
+            '...........SSss.........',
+            '........SSSssssdd.......',
+            '......SSssssddsssd......',
+            '.....SSsssddssssssd.....',
+            '....SSsssdsssssssssd....',
+            '...SSsssdssssssssssdD...',
+            '...SssdddDDDDDDdddsdD...',
+            '..SSsdDKKKKKKKKKKDddD...',
+            '..SsdDKKKKKKKKKKKKDdD...',
+            '..SsKOOOOOOOOOOOOOOKD...',
+            '..SsK..............KD...',
+            '..SsK..............KD...',
+            '..SsK..............KD...',
+            '..SsK..............KD...',
+            '..SsdIIIIIIIiiiiiijdD...',
+            '..SsIIiiiiiiiiiiijjdDi..',
+            '...sIiijjjiiiiiijjijiij.',
+            '....IiiiiijjjjjjiiijJjJ.',
+            '.....iijiiiiiiiijjJ..j..',
+            '.......jjjiiijjJ........',
+        ],
+        // The loose end of the cloth blows about at its shoulder.
+        frames: [
+            [[21, 15, 'I'], [22, 15, 'i'], [23, 15, 'i'], [23, 16, 'j'], [22, 17, '.'],
+                [21, 18, '.']],
+            [[22, 14, 'I'], [23, 14, 'i'], [21, 15, 'I'], [22, 15, 'i'], [23, 15, 'j'],
+                [21, 17, '.'], [22, 17, '.'], [21, 18, '.']],
+            [[21, 15, 'I'], [22, 15, 'i'], [23, 16, 'j'], [21, 17, '.'], [22, 17, 'j'],
+                [23, 17, 'J'], [21, 18, '.']],
+            [],
+            [[21, 15, 'I'], [22, 15, 'i'], [23, 15, 'i'], [23, 16, 'j'], [22, 17, '.'],
+                [21, 18, '.']],
+            [[22, 14, 'I'], [23, 14, 'i'], [21, 15, 'I'], [22, 15, 'i'], [23, 15, 'j'],
+                [21, 17, '.'], [22, 17, '.'], [21, 18, '.']],
+            [[21, 15, 'I'], [22, 15, 'i'], [23, 16, 'j'], [21, 17, '.'], [22, 17, 'j'],
+                [23, 17, 'J'], [21, 18, '.']],
+        ],
+        every: 3,
+    },
+
+    // The kings, and those who work for them (see court.js).
+    ...COSTUMES,
 };
 
 /* Blood. A mascot that stands next to one that bursts gets stains: squares
@@ -1104,7 +1251,6 @@ export const PROPS = {
  * Every burst adds a good splash. From the third on it drips, and after
  * BLOOD_FULL of them the mascot is bathed in it: red all over, dripping, in
  * a puddle. */
-const BLOOD = [[0.80, 0.06, 0.09], [0.60, 0.03, 0.06], [0.41, 0.02, 0.05]];
 export const BLOOD_FULL = 5;
 // How many squares are red after so many bursts (the body has 68).
 const STAINS = [0, 12, 24, 37, 51, 68];
@@ -1172,9 +1318,9 @@ export function addBlood(design, side) {
 // from it and the puddle. `top` is where the picture begins, in pixels, and
 // `head` the row where the head begins in it (the stains were made on a
 // standing mascot, see addBlood).
-function bloodParts(add, design, rows, top, head) {
+function bloodParts(add, design, rows, top, head, wounds = []) {
     const kills = design.kills ?? 0;
-    const stains = design.blood ?? [];
+    const stains = [...wounds, ...design.blood ?? []];
     if (kills >= BLOOD_FULL) {
         // Bathed in it: every square of the body, also where an arm is up
         // and under the eyelids. Next to the eyes it is the lightest red,
@@ -1200,16 +1346,18 @@ function bloodParts(add, design, rows, top, head) {
     }
 }
 
-function dripParts(add, design, rows, top, pose) {
+function dripParts(add, design, rows, top, pose, costume) {
     const kills = design.kills ?? 0;
-    if (kills < DRIPS_FROM)
+    // (Some have wounds of their own, see bound.js.)
+    const own = kills < DRIPS_FROM && costume?.drips;
+    if (kills < DRIPS_FROM && !own)
         return;
     const walking = pose.frame === 'walkA' || pose.frame === 'walkB';
     const ground = BODY.ground;
 
     // The puddle stays behind when the mascot hops, and it does not walk.
-    const puddle = PUDDLES[Math.min(kills, BLOOD_FULL)] ?? PUDDLES[PUDDLE_FROM];
-    if (kills >= PUDDLE_FROM && !walking) {
+    const puddle = own ? costume.puddle : PUDDLES[Math.min(kills, BLOOD_FULL)] ?? PUDDLES[PUDDLE_FROM];
+    if ((own || kills >= PUDDLE_FROM) && !walking) {
         puddle.forEach(([from, to], line) => {
             add(from, ground + line, to - from + 1, 1, BLOOD[1]);
             for (let x = from + 1; x < to; x++) {
@@ -1220,8 +1368,8 @@ function dripParts(add, design, rows, top, pose) {
     }
 
     const time = pose.time ?? 0;
-    for (const drip of DRIPS) {
-        if (kills < drip.from)
+    for (const drip of own || DRIPS) {
+        if (!own && kills < drip.from)
             continue;
         // It hangs from the lowest square of the body in its column.
         let row = ROWS - 1;
@@ -1246,6 +1394,11 @@ function dripParts(add, design, rows, top, pose) {
                 add(x - 1, ground, 3, 1, BLOOD[0]);     // and lands
         }
     }
+}
+
+// Do the wings of this design burn (see angel.js)?
+function burning(design) {
+    return Boolean(PROPS[design.prop]?.burns) && (design.kills ?? 0) > 0;
 }
 
 // How much of a prop is red: so many of every 100 squares.
@@ -1273,10 +1426,10 @@ export function landingPose(n) {
 }
 
 // Is this look there for the taking? `unlocked` is the list of names of
-// the looks that were bought with coins.
+// the looks that were in a chest or bought with coins.
 export function isOwned(name, unlocked = []) {
     const prop = PROPS[name];
-    return Boolean(prop) && (!prop.price || unlocked.includes(name));
+    return Boolean(prop) && !prop.royal && !prop.court && (!prop.tier || unlocked.includes(name));
 }
 
 /* A coin that spins, for the menu and the settings window. It is a film
@@ -1301,6 +1454,14 @@ export const COIN_FPS = COIN_FILM.fps;
  *   kills    how many mascots have burst next to it (see addBlood)
  *   away     true while its prop is somewhere else (a magic orb that was
  *            sent off, see extras.js): the prop is not painted then
+ *   own      its own look, while it wears another one: that of a king, or of
+ *            one of his people (see court.js)
+ *   king     which king it is when it is one, if that was chosen for it
+ *   rank     which one of his king's people it is, as a number
+ *   lord     the king whose raven it is, and since which step it is there
+ *   landed
+ *   raven    'here' while a raven of the king sits on it (see royal.js), and
+ *            'coming' while there is only room for one
  */
 export const PLAIN = {prop: null, accent: null};
 
@@ -1332,7 +1493,8 @@ function propStep(prop, time) {
 // Then its picture needs `time` in the pose.
 export function animated(design) {
     const prop = PROPS[design.prop];
-    return Boolean(prop?.magic) || (design.kills ?? 0) >= DRIPS_FROM ||
+    return Boolean(prop?.magic) || Boolean(prop?.costume) || (design.kills ?? 0) >= DRIPS_FROM ||
+        burning(design) || design.raven === 'here' ||
         (Boolean(prop) && propPictures(prop) > 1);
 }
 
@@ -1340,9 +1502,10 @@ export function animated(design) {
 // new picture is only needed then. (Most props rest most of the time.)
 export function pictureStep(design, time) {
     const prop = design.away ? null : PROPS[design.prop];
-    if (prop?.magic || (design.kills ?? 0) >= DRIPS_FROM)
+    if (prop?.magic || prop?.costume || (design.kills ?? 0) >= DRIPS_FROM || burning(design))
         return time;
-    return prop ? propStep(prop, time) : 0;
+    const step = prop ? propStep(prop, time) : 0;
+    return design.raven === 'here' ? `${step}/${ravenStep(time)}` : step;
 }
 
 // The pictures of the props that were worked out already.
@@ -1377,26 +1540,48 @@ function propSize(prop) {
     return prop.size ?? [prop.art[0].length, prop.art.length + (prop.wave?.swing ?? 0)];
 }
 
+// How far a design reaches out to each side of the body, in pixels.
+function reachOf(design) {
+    const prop = PROPS[design.prop];
+    let left = 0;
+    let right = 0;
+    if (prop?.on === 'hand') {
+        right = Math.max(0, prop.x + propSize(prop)[0] - BODY.width);
+    } else if (prop?.costume) {
+        ({left, right} = prop.costume);
+    } else if (prop?.on === 'back') {
+        left = prop.left;
+        right = Math.max(0, propSize(prop)[0] - prop.left - BODY.width);
+        if (burning(design))
+            left = right = FIRE_ROOM[Math.min(design.kills, BLOOD_FULL)];
+    }
+    // (A raven sits on its left arm, or is about to.)
+    if (design.raven)
+        left = Math.max(left, RAVEN_ROOM);
+    return [left, right];
+}
+
 // How far the body of a design is from the left edge of its drawing
 // surface, in pixels: 0, but for a look that reaches out to the left.
 export function bodyLeft(design) {
-    const prop = PROPS[design.prop];
-    return prop?.on === 'back' ? prop.left : 0;
+    return reachOf(design)[0];
 }
 
 // How big the drawing surface of a design has to be, in pixels.
 export function canvasSize(design) {
-    const prop = PROPS[design.prop];
-    let width = BODY.width;
-    if (prop?.on === 'hand')
-        width = Math.max(width, prop.x + propSize(prop)[0]);
-    else if (prop?.on === 'back')
-        width = Math.max(prop.left + width, propSize(prop)[0]);
+    const [left, right] = reachOf(design);
     return {
         // (Whole squares, so a mascot that is mirrored stays on them.)
-        width: Math.ceil(width / CELL) * CELL,
+        width: Math.ceil((left + BODY.width + right) / CELL) * CELL,
         height: (ROWS_ABOVE + ROWS + ROWS_BELOW) * CELL,
     };
+}
+
+// Where a raven sits on a mascot that stands like this: how far the top of
+// its left arm is from the top of its picture, in pixels.
+export function perchOf(pose) {
+    const rows = FRAMES[pose.frame] ?? FRAMES.stand;
+    return (ROWS_ABOVE + rows.findIndex(row => row[0] !== '.')) * CELL - (pose.lift ?? 0) * CELL / 2;
 }
 
 /* The magic orb: a ball of light with a whirl inside, rings around it like
@@ -1502,12 +1687,43 @@ function spriteParts(pose, colors, design, fine = false) {
     const frame = FRAMES[pose.frame] ? pose.frame : 'stand';
     const rows = FRAMES[frame];
     const head = headRow(rows);
-    const top = ROWS_ABOVE * CELL - (pose.lift ?? 0) * CELL / 2;
+    const costume = design.away ? null : PROPS[design.prop]?.costume;
+    const lift = Math.round((pose.lift ?? 0) * (costume?.hops ?? 1));
+    const top = ROWS_ABOVE * CELL - lift * CELL / 2;
 
     // What it has on its back is behind it. It goes up with a mascot that
     // hops, out of the picture: that is where the top bar ends.
     const prop = design.away ? null : PROPS[design.prop];
-    if (prop?.on === 'back') {
+    const burns = burning(design) && prop;
+    // A king, or one of his people, is painted in layers (see court.js).
+    const layers = costume && painter(add, {
+        head: head * CELL + top - ROWS_ABOVE * CELL,
+        hand: (HAND_ROW[frame] - HAND_ROW.stand) * CELL + top - ROWS_ABOVE * CELL,
+        left: perchOf({frame, lift}) - perchOf({frame: 'stand'}),
+        lift: ROWS_ABOVE * CELL - top,
+        // (Where they are for one that stands; the painter moves them.)
+        eyes: pose.eyesClosed ? [] : [3, 8].map(c =>
+            [c * CELL + (pose.look ?? 0), (ROWS_ABOVE + 2) * CELL]),
+    }, pose, design.accent ?? prop.colors[prop.accent]);
+    const aside = costume?.pulls?.(layers) ?? 0;
+    if (layers)
+        layers.aside = aside;
+    const onBody = (x, ...rest) => add(x + aside, ...rest);
+    // (The fire is drawn for a mascot that stands. It moves with the head,
+    // and nothing of it is below the feet.)
+    const down = top - ROWS_ABOVE * CELL + head * CELL;
+    const addFire = (x, y, w, h, colour, alpha) => {
+        const from = Math.max(0, y + down);
+        const to = Math.min(top + ROWS * CELL, y + down + h);
+        if (to > from)
+            add(x, from, w, to - from, colour, alpha);
+    };
+    if (burns) {
+        fireParts(addFire, prop, design.accent ?? prop.colors[prop.accent],
+            pose.time ?? 0, design.kills);
+    } else if (costume) {
+        costume.behind(layers);
+    } else if (prop?.on === 'back') {
         propParts(add, design.prop, -prop.left,
             top + head * CELL + (prop.sink ?? 0) - propSize(prop)[1],
             top + ROWS * CELL, pose, design, fine);
@@ -1517,7 +1733,14 @@ function spriteParts(pose, colors, design, fine = false) {
     for (let r = 0; r < ROWS; r++) {
         const row = rows[r];
         let start = -1;
-        for (let c = 0; c <= COLS; c++) {
+        for (let c = 0; costume && c < COLS; c++) {
+            if (row[c] !== '.') {
+                const k = costume.dim(r - head, c);
+                onBody(c * CELL, top + r * CELL, CELL, CELL,
+                    colors.body.map((v, i) => v + (costume.tone[i] - v) * k));
+            }
+        }
+        for (let c = 0; !costume && c <= COLS; c++) {
             const filled = c < COLS && row[c] !== '.';
             if (filled && start < 0) {
                 start = c;
@@ -1529,24 +1752,29 @@ function spriteParts(pose, colors, design, fine = false) {
     }
 
     // Blood stains, where the body is in this picture.
-    bloodParts(add, design, rows, top, head);
+    bloodParts(onBody, design, rows, top, head, costume?.stains);
 
     // Eyes. A closed eye keeps only its lower square.
     const look = pose.look ?? 0;
-    for (let r = 0; r < ROWS; r++) {
+    if (costume?.eyes)
+        costume.eyes(layers);
+    for (let r = 0; r < ROWS && !costume?.eyes; r++) {
         for (let c = 0; c < COLS; c++) {
             if (rows[r][c] !== 'e')
                 continue;
             const isUpper = r === 0 || rows[r - 1][c] !== 'e';
             if (pose.eyesClosed && isUpper)
                 continue;
-            add((c + look) * CELL, top + r * CELL, CELL, CELL, colors.eye);
+            // (In a hood there is less room to look around.)
+            onBody(c * CELL + look * (prop?.peeks || costume ? 1 : CELL), top + r * CELL, CELL, CELL, colors.eye);
         }
     }
 
     // A hat, or what it holds, goes on top. `first` is where its top row
     // is, in pixels below the top of the body.
-    if (prop && prop.on !== 'back') {
+    if (costume) {
+        costume.front(layers);
+    } else if (prop && prop.on !== 'back') {
         const tall = propSize(prop)[1];
         let first;
         if (prop.on === 'head') {
@@ -1564,14 +1792,21 @@ function spriteParts(pose, colors, design, fine = false) {
             top + ROWS * CELL, pose, design, fine);
     }
 
+    if (burns)
+        emberParts(addFire, pose.time ?? 0, design.kills);
+
+    // The raven that sits on it while it works for the king.
+    if (design.raven === 'here')
+        ravenParts(add, 0, perchOf({...pose, lift}), pose.time ?? 0, BIRD_OF[design.lord], design.accent, design.landed);
+
     // Blood that drips off it.
-    dripParts(add, design, rows, top, pose);
+    dripParts(add, design, rows, top, pose, costume);
     return parts;
 }
 
 // Paints a list of squares (see spriteParts). `left` and `top` shift all of
 // it, in real pixels.
-function paintParts(cr, parts, px, left = 0, top = 0) {
+export function paintParts(cr, parts, px, left = 0, top = 0) {
     cr.setAntialias(Cairo.Antialias.NONE);
 
     // Squares of one colour that follow each other are painted in one go.

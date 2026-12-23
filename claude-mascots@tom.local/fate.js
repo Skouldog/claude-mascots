@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/* Strokes of fate (one of the extras, see extras.js). A mascot whose window
- * was closed, with nobody next to it, does not have to burst by itself:
+/* Strokes of fate (one of the extras, see extras.js). A mascot that has to
+ * go, with nobody there to do it, does not have to burst by itself:
  * something comes for it.
  *
- *   - Lightning: two bolts feel their way in from the two ends of the top
- *     bar and meet in the mascot. For a moment one bolt of lightning crosses
- *     the whole bar, and the bar lights up. It strikes twice, then it breaks
- *     up and fades.
  *   - Dust: the mascot turns to dust. It goes grey and crumbles, grain by
  *     grain, from the side the wind comes from, and the wind carries the
  *     grains off along the bar. No blood, and no sound.
+ *   - Lightning: NOT USED AT THE MOMENT. It is kept here for a character to
+ *     come, one that kills with lightning. Two bolts feel their way in from
+ *     the two ends of the top bar and meet in the mascot. For a moment one
+ *     bolt of lightning crosses the whole bar, and the bar lights up. It
+ *     strikes twice, then it breaks up and fades. (dev/preview-motion.js
+ *     still plays it. In version 0.8, _strikeDown() in extension.js played
+ *     it in the bar.)
  *
  * This file makes these up and draws them, like extras.js does for the
  * shots from afar. extension.js decides when, and dev/preview-motion.js
@@ -25,10 +28,7 @@ import Cairo from 'cairo';
 import {filmFrame, filmSeconds, paintFilm} from './films.js';
 import SPARK from './films/spark.js';
 
-// What fate has in store. One of them is picked by chance.
-export const FATES = ['lightning', 'dust'];
-
-// ---- lightning ------------------------------------------------------------------
+// ---- lightning (kept for later, see above) ------------------------------------------------------------------
 
 /* When what happens, in seconds.
  *   leads     the two bolts take so long to find the mascot

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /* Things that both the top bar (extension.js) and the settings window
- * (prefs.js) need: the coins and the sounds.
+ * (prefs.js) need: the coins, the colours of folders and the sounds.
  *
  * Coins: the hook adds one letter to the file "coins" for every message you
  * send to Claude. The size of that file is the number of coins ever earned.
@@ -34,6 +34,38 @@ export function coinsEarned() {
 export function coinsLeft(settings) {
     const spent = settings?.get_int('coins-spent') ?? 0;
     return Math.max(0, coinsEarned() - spent);
+}
+
+/* Colours for folders: a chat that begins in one of them has that colour. The
+ * list is kept in the settings (folder-colors); the part that runs inside
+ * Claude Code (hooks/usage-helper) cannot read those, so there is a copy of
+ * it in the file "folder-colors". */
+export function folderColors(settings) {
+    return settings?.get_value('folder-colors').deepUnpack() ?? {};
+}
+
+// The colour of the folder that `cwd` is in, or ''. (The nearest one counts.)
+export function colorForFolder(cwd, colors) {
+    const around = Object.keys(colors)
+        .filter(folder => cwd === folder ||
+            cwd.startsWith(folder.endsWith('/') ? folder : `${folder}/`))
+        .sort((a, b) => b.length - a.length);
+    return around.length ? colors[around[0]] : '';
+}
+
+export function noteFolderColors(settings) {
+    const file = coinsFile().get_parent().get_child('folder-colors');
+    const colors = folderColors(settings);
+    try {
+        if (Object.keys(colors).length) {
+            GLib.mkdir_with_parents(file.get_parent().get_path(), 0o700);
+            GLib.file_set_contents(file.get_path(), JSON.stringify(colors));
+        } else if (file.query_exists(null)) {
+            file.delete(null);
+        }
+    } catch (e) {
+        console.warn(`claude-mascots: cannot write the colours of the folders: ${e}`);
+    }
 }
 
 /* The sounds that come with this extension, in its folder "sounds" (made by

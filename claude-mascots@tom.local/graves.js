@@ -861,6 +861,8 @@ const LEFT_BY = {
     samurai: 'sword',
     necroStaff: 'skulls',
     demon: 'impaled',
+    zeus: 'spear',
+    nomad: 'mound',
 };
 
 // What any mascot can leave behind, near and far. The more often a name is

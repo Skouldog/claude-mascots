@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/* The extras: more of a show, for those who want it. All of them are
- * switched off at first (settings window, page "Animations").
+/* The extras: more of a show, for those who want it. All but the
+ * shots are switched off at first (settings window, page "Animations").
  *
  *   - Graves: what is left of a mascot that burst: a gravestone, a cross, a
  *     sword in the ground, a torn banner. They stay until you log out (see
@@ -11,8 +11,9 @@
  *   - Shots from afar: a mascot is shot from across the bar: with an arrow,
  *     a fireball, bullets, a whip, a bolt of lightning, and more (see
  *     SHOTS). The mascot next to it only strikes it when nobody can shoot.
- *   - Strokes of fate: one with nobody next to it is struck by lightning
- *     that crosses the whole bar, or turns to dust (see fate.js).
+ *     There is no switch for this one: it comes with the bursting.
+ *   - Strokes of fate: one that nobody is there to kill turns to dust (see
+ *     fate.js).
  *   - Ball and chain: a mascot whose chat has grown long drags a chain, and
  *     one whose chat is very long an iron ball as well.
  *
@@ -39,7 +40,10 @@ import MUZZLE from './films/muzzle.js';
 import PLASMA from './films/plasma.js';
 import SMITE from './films/smite.js';
 import SPARK from './films/spark.js';
+import {drawSpear, planSpear} from './spear.js';
 import {BODY, ORB_MIDDLE, PROPS, drawOrb} from './sprites.js';
+import {drawWings, planWings} from './wings.js';
+import {drawWorm, planWorm} from './worm.js';
 
 // Collects squares by colour and paints each colour in one go.
 class Squares {
@@ -82,10 +86,12 @@ export const SHOTS = {
     whip: 'whip',
     halo: 'smite',
     sunCrown: 'smite',
-    fallenAngel: 'smite',
+    fallenAngel: 'wings',
     samurai: 'slash',
     necroStaff: 'crush',
     demon: 'hellfire',
+    zeus: 'spear',
+    nomad: 'worm',
     darkHelmet: 'laser',
     potion: 'plasma',
 };
@@ -122,7 +128,10 @@ export const SHOTS = {
  *   colour    the colour of its sparks, if that chat has none
  *   own       it has a picture of its own, drawn by this function (the cut
  *             of the samurai, the bones of the necromancer, the fire of the
- *             demon: see further down)
+ *             demon: see further down; the thunderbolt of Zeus: spear.js; the
+ *             sandworm of the desert nomad: worm.js; the wings of the
+ *             fallen angel: wings.js)
+ *   plan      this function works out the times of it
  */
 const KINDS = {
     arrow: {
@@ -159,6 +168,9 @@ const KINDS = {
         aims: 0.4, speed: 480, least: 0.32, most: 1.1, arc: [0, 0],
         hit: EXPLOSION, lead: 0, floor: true, tint: true, own: drawFuse,
     },
+    spear: {tint: true, plan: planSpear, own: drawSpear},
+    worm: {plan: planWorm, own: drawWorm},
+    wings: {tint: true, plan: planWings, own: drawWings},
 };
 
 /* The cut of the samurai, in seconds and pixels.
@@ -194,6 +206,7 @@ const OWN_COLOURS = {
     samurai: [0.74, 0.86, 1],
     necroStaff: PROPS.necroStaff.colors[PROPS.necroStaff.accent],
     demon: [1, 0.26, 0.10],
+    zeus: PROPS.zeus.colors[PROPS.zeus.accent],
 };
 
 const FLIES_MOST = 0.85;        // seconds: nothing is on its way longer than this
@@ -225,6 +238,8 @@ export function shotStart(prop) {
         samurai: [BODY.width, 16],      // from its hip
         necroStaff: [23, 5],            // the skull on the staff
         demon: [BODY.width, BODY.ground - 1],   // at its feet
+        zeus: [26, 17],                 // out of the hand
+        nomad: [BODY.width, 17],
     };
     return starts[prop] ?? [BODY.width / 2, BODY.top];
 }
@@ -248,6 +263,8 @@ export const SHOT_HITS = [BODY.width / 2, BODY.top + BODY.height / 2];
  *              the picture then, as shot.victim = {grid, at}: its picture
  *              (spriteGrid in sprites.js) and where the top left corner of
  *              that is, and hides the mascot itself.
+ *   room       so many pixels around it belong to its picture, if it needs
+ *              more than usual
  *   squeezed   true: nothing of the other one is left to light up when it
  *              bursts (see makeBurst in effects.js)
  */
@@ -263,6 +280,8 @@ export function makeShot(prop, from, to, accent = null) {
         colour: accent ?? OWN_COLOURS[prop] ?? null,
         gone: null,
     };
+    if (kind.plan)
+        return kind.plan(shot);
 
     if (kind.beam) {
         shot.flies = kind.lead * 0.55;

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Claude Mascots: choose the art</title>
+<style>
+body{margin:0;background:#1b1b1d;color:#e2e2e6;font:15px/1.45 system-ui,sans-serif;padding-bottom:80px}
+header,footer{position:sticky;z-index:2;background:#26262a;display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:10px 24px}
+header{top:0;border-bottom:1px solid #000}
+footer{position:fixed;bottom:0;left:0;right:0;border-top:1px solid #000}
+button{background:#3a3a40;color:inherit;border:1px solid #5a5a62;border-radius:6px;padding:5px 12px;font:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+button.on{background:#d97757;border-color:#d97757;color:#1b1b1d}
+main{padding:0 24px}
+h2{margin:38px 0 4px;font-size:20px}
+.pick{padding:14px 0 18px;border-bottom:1px solid #333338}
+.pick.on{box-shadow:-24px 0 0 -18px #d97757}
+.top{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+h3{margin:0;font-size:16px}
+p{margin:2px 0 10px;color:#a8a8b0;max-width:75ch}
+.wide{overflow-x:auto}
+canvas{display:block;image-rendering:pixelated;margin-bottom:8px}
+#text{flex:1;min-width:200px;color:#c8c8ce}
+</style></head><body>
+<header><b>Claude Mascots</b>
+<span><button id="play" class="on">Pause</button> <button id="again">From the start</button></span>
+<span id="speeds">Speed <button data-v="1" class="on">1</button> <button data-v="0.5">1/2</button> <button data-v="0.25">1/4</button></span>
+<span id="zooms">Enlarged <button data-v="2">2x</button> <button data-v="3" class="on">3x</button> <button data-v="5">5x</button></span>
+</header><main></main>
+<footer><span id="text">Nothing chosen yet</span><button id="copy">Copy my choices</button></footer>
+<script>
+const DATA=/*DATA*/[];
+const main=document.querySelector('main'),chosen={},scenes=[];
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e};
+let playing=true,speed=1,zoom=3,clock=0,last=null;
+for(const {group,picks} of DATA){
+  main.append(el('h2',group));
+  for(const p of picks){
+    const box=el('div','','pick'),top=el('div','','top');
+    if(!p.only){const b=el('button','Choose');b.onclick=()=>{
+      const was=chosen[group]===p.name;
+      box.parentNode.querySelectorAll('.pick').forEach(x=>{if(x.dataset.g===group){x.classList.remove('on');const y=x.querySelector('button');if(y){y.classList.remove('on');y.textContent='Choose'}}});
+      if(was)delete chosen[group];else{chosen[group]=p.name;box.classList.add('on');b.classList.add('on');b.textContent='Chosen'}
+      text();};top.append(b)}
+    box.dataset.g=group;top.append(el('h3',p.name));box.append(top,el('p',p.note));
+    const wide=el('div','','wide'),real=el('canvas'),big=el('canvas');
+    for(const c of[real,big]){c.width=p.w;c.height=p.h}
+    wide.append(real,big);box.append(wide);main.append(box);
+    const scene={...p,box,real,big,sheet:null,seen:false,shown:-1};box.scene=scene;scenes.push(scene);
+  }
+}
+// Only what is on the screen is unpacked and played: all of it at once is too much for a browser.
+async function load(s){const image=new Image();image.src=s.src;await image.decode();const sheet=await createImageBitmap(image);
+  if(s.seen&&!s.sheet){s.sheet=sheet;s.shown=-1}else sheet.close()}
+const watch=new IntersectionObserver(all=>{for(const {target,isIntersecting} of all){const s=target.scene;
+  if(isIntersecting===s.seen)continue;s.seen=isIntersecting;
+  if(s.seen)load(s);else if(s.sheet){s.sheet.close();s.sheet=null}}},{rootMargin:'200px'});
+const lines=()=>Object.entries(chosen).map(([g,n])=>g+': '+n);
+function text(){document.getElementById('text').textContent=lines().join('  |  ')||'Nothing chosen yet'}
+document.getElementById('copy').onclick=async e=>{await navigator.clipboard.writeText(lines().join('\n'));e.target.textContent='Copied';setTimeout(()=>e.target.textContent='Copy my choices',1200)};
+function size(){const r=devicePixelRatio||1;for(const s of scenes){s.real.style.width=s.w/r+'px';s.big.style.width=s.w/r*zoom+'px'}}
+function draw(force){for(const s of scenes){const n=Math.floor(clock*s.fps)%s.count;if(!s.sheet||n===s.shown&&!force)continue;s.shown=n;
+  for(const c of[s.real,s.big]){const g=c.getContext('2d');g.drawImage(s.sheet,Math.floor(n/s.rows)*s.w,n%s.rows*s.h,s.w,s.h,0,0,s.w,s.h)}}}
+function frame(now){if(playing&&last!==null)clock+=(now-last)/1000*speed;last=now;draw();requestAnimationFrame(frame)}
+const choose=(id,set)=>document.getElementById(id).onclick=e=>{if(!e.target.dataset.v)return;for(const b of e.currentTarget.querySelectorAll('button'))b.classList.toggle('on',b===e.target);set(+e.target.dataset.v)};
+choose('speeds',v=>speed=v);choose('zooms',v=>{zoom=v;size()});
+document.getElementById('play').onclick=e=>{playing=!playing;e.target.textContent=playing?'Pause':'Play';e.target.classList.toggle('on',playing)};
+document.getElementById('again').onclick=()=>{clock=0;draw(true)};
+size();for(const s of scenes)watch.observe(s.box);addEventListener('resize',size);requestAnimationFrame(frame);
+</script></body></html>
