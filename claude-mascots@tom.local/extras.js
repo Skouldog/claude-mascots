@@ -40,8 +40,14 @@ import MUZZLE from './films/muzzle.js';
 import PLASMA from './films/plasma.js';
 import SMITE from './films/smite.js';
 import SPARK from './films/spark.js';
+import {drawBlades, planBlades} from './blades.js';
+import {drawBoulders, planBoulders} from './boulders.js';
+import {drawDiscus, planDiscus} from './discus.js';
+import {drawFreeze, planFreeze} from './freeze.js';
 import {drawSpear, planSpear} from './spear.js';
 import {BODY, ORB_MIDDLE, PROPS, drawOrb} from './sprites.js';
+import {drawSunlock, planSunlock} from './sunlock.js';
+import {drawWhirl, planWhirl} from './whirl.js';
 import {drawWings, planWings} from './wings.js';
 import {drawWorm, planWorm} from './worm.js';
 
@@ -84,7 +90,7 @@ export const SHOTS = {
     orb: 'orb',
     pistol: 'bullets',
     whip: 'whip',
-    halo: 'smite',
+    halo: 'discus',
     sunCrown: 'smite',
     fallenAngel: 'wings',
     samurai: 'slash',
@@ -92,6 +98,11 @@ export const SHOTS = {
     demon: 'hellfire',
     zeus: 'spear',
     nomad: 'worm',
+    windRose: 'whirl',
+    stoneWreath: 'boulders',
+    sunWheel: 'sunlock',
+    goldenGates: 'blades',
+    frostStag: 'freeze',
     darkHelmet: 'laser',
     potion: 'plasma',
 };
@@ -130,7 +141,10 @@ export const SHOTS = {
  *             of the samurai, the bones of the necromancer, the fire of the
  *             demon: see further down; the thunderbolt of Zeus: spear.js; the
  *             sandworm of the desert nomad: worm.js; the wings of the
- *             fallen angel: wings.js)
+ *             fallen angel: wings.js; the whirlwind of the wind rose:
+ *             whirl.js; the rocks of the stone wreath: boulders.js; the
+ *             wheel of the sun: sunlock.js; the swords of the golden gates: blades.js; the ice of
+ *             the frost stag: freeze.js; the halo: discus.js)
  *   plan      this function works out the times of it
  */
 const KINDS = {
@@ -171,6 +185,12 @@ const KINDS = {
     spear: {tint: true, plan: planSpear, own: drawSpear},
     worm: {plan: planWorm, own: drawWorm},
     wings: {tint: true, plan: planWings, own: drawWings},
+    whirl: {tint: true, plan: planWhirl, own: drawWhirl},
+    boulders: {tint: true, plan: planBoulders, own: drawBoulders},
+    sunlock: {tint: true, plan: planSunlock, own: drawSunlock},
+    blades: {tint: true, plan: planBlades, own: drawBlades},
+    discus: {tint: true, plan: planDiscus, own: drawDiscus},
+    freeze: {tint: true, plan: planFreeze, own: drawFreeze},
 };
 
 /* The cut of the samurai, in seconds and pixels.
@@ -207,6 +227,11 @@ const OWN_COLOURS = {
     necroStaff: PROPS.necroStaff.colors[PROPS.necroStaff.accent],
     demon: [1, 0.26, 0.10],
     zeus: PROPS.zeus.colors[PROPS.zeus.accent],
+    windRose: [0.70, 0.93, 0.90],
+    stoneWreath: PROPS.stoneWreath.colors.A,
+    sunWheel: [1, 0.80, 0.32],
+    goldenGates: [1, 0.87, 0.47],
+    frostStag: [0.62, 0.86, 1],
 };
 
 const FLIES_MOST = 0.85;        // seconds: nothing is on its way longer than this
@@ -230,9 +255,9 @@ export function shotStart(prop) {
         whip: [23, 10],         // out of the hand
         potion: [25, 10],
         darkHelmet: [20, 12],   // out of the eyes
+        halo: [BODY.width / 2, 4],      // over its head
         // (A beam: from its side, where its hands are up.)
         wizardHat: [BODY.width, 12],
-        halo: [BODY.width, 12],
         sunCrown: [BODY.width, 12],
         fallenAngel: [BODY.width, 12],
         samurai: [BODY.width, 16],      // from its hip
@@ -240,6 +265,11 @@ export function shotStart(prop) {
         demon: [BODY.width, BODY.ground - 1],   // at its feet
         zeus: [26, 17],                 // out of the hand
         nomad: [BODY.width, 17],
+        windRose: [BODY.width, 12],
+        stoneWreath: [BODY.width, BODY.ground - 1],
+        sunWheel: [BODY.width, 12],
+        goldenGates: [BODY.width, 16],
+        frostStag: [25, 10],
     };
     return starts[prop] ?? [BODY.width / 2, BODY.top];
 }
@@ -266,7 +296,11 @@ export const SHOT_HITS = [BODY.width / 2, BODY.top + BODY.height / 2];
  *   room       so many pixels around it belong to its picture, if it needs
  *              more than usual
  *   squeezed   true: nothing of the other one is left to light up when it
- *              bursts (see makeBurst in effects.js)
+ *              bursts, and
+ *   leaves     what is special about what is left then (see makeBurst in
+ *              effects.js), if anything
+ *   returns    true: something flies back to the one that shot. Whoever
+ *              plays the shot moves `from` along with that one after `hits`.
  */
 export function makeShot(prop, from, to, accent = null) {
     const name = SHOTS[prop];
@@ -277,6 +311,7 @@ export function makeShot(prop, from, to, accent = null) {
         way: Math.sign(to[0] - from[0]) || 1,
         // The ground under the one that is hit.
         floor: to[1] + BODY.ground - SHOT_HITS[1],
+        accent,
         colour: accent ?? OWN_COLOURS[prop] ?? null,
         gone: null,
     };
@@ -326,6 +361,7 @@ export function makeShot(prop, from, to, accent = null) {
         // It flies back as well.
         shot.seconds = shot.hits + shot.flight + 0.04;
         shot.gone = [shot.flies, shot.seconds];
+        shot.returns = true;
     } else if (name === 'whip') {
         shot.lowers = shot.hits + WHIP_BACK;
         shot.gone = [shot.flies, shot.lowers];

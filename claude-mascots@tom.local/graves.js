@@ -863,6 +863,11 @@ const LEFT_BY = {
     demon: 'impaled',
     zeus: 'spear',
     nomad: 'mound',
+    windRose: 'banner',
+    stoneWreath: 'obelisk',
+    sunWheel: 'candle',
+    goldenGates: 'greatsword',
+    frostStag: 'tree',
 };
 
 // What any mascot can leave behind, near and far. The more often a name is

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/* The fallen angel, and what its kills do to it.
+/* The fallen angel, and what every death by it does to it.
  *
- * With every mascot that bursts next to it (or that it shot) its wings burn
- * a little more: first only the tips glow, then the fire eats inwards, and
- * its halo cracks and turns red. At the fifth the halo breaks, and from then
+ * With every mascot that dies by it its wings burn a little more (see
+ * levels.js): first only the tips glow, then the fire eats inwards, and its
+ * halo cracks and turns red. At the fifth the halo breaks, and from then
  * on it has open wings of fire.
  *
  * sprites.js paints it with fireParts() behind the body and emberParts() in
- * front of it. The fifth kill is a scene of its own (FIFTH and fifthParts),
+ * front of it. The fifth is a scene of its own (FIFTH and fifthParts),
  * which extension.js plays over the mascot.
  *
  * All of it is a list of squares: add(x, y, width, height, colour, alpha), in
@@ -23,7 +23,8 @@ const TAU = Math.PI * 2;
 const RED = [0.90, 0.14, 0.12];
 const FIRE = [[0.36, 0.04, 0.07], [0.72, 0.10, 0.08], [0.96, 0.36, 0.10], [1, 0.72, 0.22], [1, 0.95, 0.70]];
 
-// How much room the fire needs at each side of the body, by the kills.
+// How much room the fire needs at each side of the body, by its level (see
+// levels.js).
 export const FIRE_ROOM = [6, 12, 12, 12, 12, 18];
 
 const mix = (a, b, s) => a.map((v, i) => v + (b[i] - v) * s);
@@ -124,7 +125,7 @@ function fireWings(add, art, base, n, level) {
             if (row[c] === '.')
                 continue;
             const flicker = noise(c, r, Math.floor(n / 2)) - 0.5;
-            // (After the first kill only the tips glow.)
+            // (After the first one only the tips glow.)
             const heat = (kills === 1 && r < 15 ? 0 : deep) - DEPTH[r][c] + (deep ? flicker * 1.1 : 0);
             let colour = WINGS[row[c]];
             if (deep && heat > 0) {
@@ -254,7 +255,7 @@ function artOf(prop) {
     return known;
 }
 
-/* The wings and the halo after so many kills (1 to 5).
+/* The wings and the halo after so many deaths (1 to 5).
  *   prop   the fallen angel in PROPS
  *   base   the sheen on its feathers: the colour of the chat
  *   n      counts up, for the fire
@@ -272,7 +273,7 @@ export function emberParts(add, n, kills) {
     embers(add, n, Math.min(5, kills));
 }
 
-// ---- the fifth kill ---------------------------------------------------------
+// ---- the fifth death ---------------------------------------------------------
 
 /* The halo gets white hot and breaks, red light shoots up, fire runs off
  * along the ground, and the wings open and are all fire. In seconds:
@@ -296,7 +297,7 @@ export function fifthPose(t) {
         ? {frame: 'armsUp', lift: 2} : {frame: 'stand', lift: 0};
 }
 
-/* What is behind its body t seconds after the kill, and what is in front of
+/* What is behind its body t seconds after it, and what is in front of
  * it (`front`).
  */
 export function fifthParts(add, prop, base, t, front) {

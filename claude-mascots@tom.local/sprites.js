@@ -18,6 +18,8 @@ import COIN_FILM from './films/coin.js';
 import HALO_FILM from './films/halo.js';
 import ORB_FILM from './films/orb.js';
 import {BIRD_OF, COSTUMES} from './court.js';
+import * as DESERT from './desert.js';
+import {levelOf} from './levels.js';
 import {BLOOD, painter} from './painter.js';
 import {RAVEN_ROOM, ravenParts, ravenStep} from './royal.js';
 
@@ -217,6 +219,10 @@ export const CHAT_COLORS = {
  *            steps, shades}. `shades` are the letters of the cloth, from
  *            the lightest to the darkest.
  *   twinkle  letters that swap colours while Claude works (a little sparkle)
+ *   pace     [at rest, at work]: how fast it moves (see paceOf), for what
+ *            moves all the time: so one sees whether Claude works
+ *   guards   {from, wide}: what hangs over its arms, and goes up and down
+ *            with them: from this row on, so many letters at both sides
  *
  * And it can be worked out anew for every picture instead of being drawn
  * with letters (the magic orb and the halo, which are films: see films.js):
@@ -546,6 +552,7 @@ export const PROPS = {
         planted: true,                  // it floats by itself, next to the head
         size: [16, 12],
         magic: orbParts,
+        pace: [0.3, 2.4],
     },
 
     // ---- from here on: looks that are unlocked with coins ----
@@ -858,6 +865,7 @@ export const PROPS = {
         ],
         wave: {swing: 1, wave: 9, steps: 6, shades: 'FfeE'},
         every: 2,
+        pace: [0.3, 1.5],
     },
     knightHelmet: {
         name: 'Knight helmet',
@@ -932,6 +940,7 @@ export const PROPS = {
         sink: 4,
         size: [24, 12],
         magic: haloParts,
+        pace: [0.25, 1.2],
     },
     fallenAngel: {
         name: 'Fallen angel',
@@ -1029,6 +1038,7 @@ export const PROPS = {
         ],
         every: 2,
         rest: 46,
+        guards: {from: 9, wide: 5},
     },
     necroStaff: {
         name: 'Necromancer',
@@ -1139,7 +1149,7 @@ export const PROPS = {
     },
     zeus: {
         name: 'Zeus',
-        tier: 'legendary',
+        tier: 'epic',
         on: 'hand',
         colors: {y: [1.00, 0.75, 0.16], w: WHITE},
         accent: 'y',
@@ -1199,6 +1209,7 @@ export const PROPS = {
         tints: {I: 0.32, j: -0.3, J: -0.52},
         sink: 14,
         peeks: true,
+        grown: DESERT,
         art: [
             '...........SSss.........',
             '........SSSssssdd.......',
@@ -1238,6 +1249,7 @@ export const PROPS = {
                 [23, 17, 'J'], [21, 18, '.']],
         ],
         every: 3,
+        pace: [0.4, 1.8],
     },
 
     // The kings, and those who work for them (see court.js).
@@ -1248,6 +1260,7 @@ export const PROPS = {
  * of its body that turn red. They are kept in the design, as
  *   kills    how many mascots have burst next to it
  *   blood    a list of [column, row, shade]
+ * (What makes a legendary look grow is another number: see levels.js.)
  * Every burst adds a good splash. From the third on it drips, and after
  * BLOOD_FULL of them the mascot is bathed in it: red all over, dripping, in
  * a puddle. */
@@ -1398,7 +1411,7 @@ function dripParts(add, design, rows, top, pose, costume) {
 
 // Do the wings of this design burn (see angel.js)?
 function burning(design) {
-    return Boolean(PROPS[design.prop]?.burns) && (design.kills ?? 0) > 0;
+    return Boolean(PROPS[design.prop]?.burns) && levelOf(design) > 0;
 }
 
 // How much of a prop is red: so many of every 100 squares.
@@ -1452,6 +1465,8 @@ export const COIN_FPS = COIN_FILM.fps;
  *   accent   [r, g, b]: the colour of the chat, or null if it has none
  *   blood    its blood stains, if it has any, and
  *   kills    how many mascots have burst next to it (see addBlood)
+ *   felled   how many it has killed, or seen die next to it, since it appeared
+ *            (see levels.js)
  *   away     true while its prop is somewhere else (a magic orb that was
  *            sent off, see extras.js): the prop is not painted then
  *   own      its own look, while it wears another one: that of a king, or of
@@ -1477,12 +1492,24 @@ function propPictures(prop) {
     return 1 + (prop.frames?.length ?? 0);
 }
 
-// Which of them is seen after `time` steps: its art for a while (see
-// `rest`), then the others in turn.
-function propStep(prop, time) {
+/* How far something is that moves all the time, in steps: it goes slowly
+ * while the mascot rests, and fast while Claude works.
+ *   pose    see spriteParts. Its `spin` says for how long Claude has worked.
+ *   rests, works   how far it gets in one step
+ */
+function paceOf(pose, [rests, works]) {
+    const time = pose.time ?? 0;
+    const worked = Math.max(0, (pose.spin ?? time) - time) / 1.4;
+    return time * rests + worked * (works - rests);
+}
+
+// Which of them is seen in this pose: its art for a while (see `rest`), then
+// the others in turn.
+function propStep(prop, pose) {
     const count = propPictures(prop);
     if (count <= 1)
         return 0;
+    const time = prop.pace ? paceOf(pose, prop.pace) : pose.time ?? 0;
     const every = prop.every ?? 3;
     const rest = Math.max(prop.rest ?? 0, every);
     const t = Math.floor(time) % (rest + (count - 1) * every);
@@ -1500,11 +1527,21 @@ export function animated(design) {
 
 // A number that is another one whenever such a design looks different: a
 // new picture is only needed then. (Most props rest most of the time.)
-export function pictureStep(design, time) {
-    const prop = design.away ? null : PROPS[design.prop];
-    if (prop?.magic || prop?.costume || (design.kills ?? 0) >= DRIPS_FROM || burning(design))
+// `pose`: what it does, if that is known.
+const FREE_AFTER = 13;          // steps until nothing is left of what held it
+export function pictureStep(design, time, pose = null) {
+    const prop = design.away && !PROPS[design.prop]?.costume?.bare ? null : PROPS[design.prop];
+    // (Some costumes rest for a while: see `rests` in court.js.)
+    const rests = !(design.kills >= DRIPS_FROM) && prop?.costume?.rests;
+    if (rests && pose && !pose.busy && !pose.calls && !pose.kills && !(pose.freed < FREE_AFTER) && design.raven !== 'here')
+        return `r${Math.floor(time / rests)}`;
+    // (While a film goes slowly, one picture of it is there for some steps.)
+    if (prop?.magic && pose && !pose.busy && !((design.kills ?? 0) >= DRIPS_FROM) && design.raven !== 'here')
+        return `f${Math.floor(paceOf(pose, prop.pace))}`;
+    if (prop?.magic || prop?.costume || (design.kills ?? 0) >= DRIPS_FROM || burning(design) ||
+        (prop?.grown && levelOf(design) > 0))
         return time;
-    const step = prop ? propStep(prop, time) : 0;
+    const step = prop ? propStep(prop, pose ?? {time}) : 0;
     return design.raven === 'here' ? `${step}/${ravenStep(time)}` : step;
 }
 
@@ -1548,13 +1585,15 @@ function reachOf(design) {
     if (prop?.on === 'hand') {
         right = Math.max(0, prop.x + propSize(prop)[0] - BODY.width);
     } else if (prop?.costume) {
-        ({left, right} = prop.costume);
+        [left, right] = prop.costume.reach?.[levelOf(design)] ?? [prop.costume.left, prop.costume.right];
     } else if (prop?.on === 'back') {
         left = prop.left;
         right = Math.max(0, propSize(prop)[0] - prop.left - BODY.width);
         if (burning(design))
-            left = right = FIRE_ROOM[Math.min(design.kills, BLOOD_FULL)];
+            left = right = FIRE_ROOM[levelOf(design)];
     }
+    if (prop?.grown)
+        [left, right] = prop.grown.REACH[levelOf(design)];
     // (A raven sits on its left arm, or is about to.)
     if (design.raven)
         left = Math.max(left, RAVEN_ROOM);
@@ -1577,25 +1616,33 @@ export function canvasSize(design) {
     };
 }
 
+// Which picture of its body is seen. (Some cannot move as they would like to:
+// see `frame` in court.js.)
+function frameOf(pose, costume) {
+    const frame = costume?.frame?.(pose) ?? pose.frame;
+    return FRAMES[frame] ? frame : 'stand';
+}
+
 // Where a raven sits on a mascot that stands like this: how far the top of
 // its left arm is from the top of its picture, in pixels.
-export function perchOf(pose) {
-    const rows = FRAMES[pose.frame] ?? FRAMES.stand;
-    return (ROWS_ABOVE + rows.findIndex(row => row[0] !== '.')) * CELL - (pose.lift ?? 0) * CELL / 2;
+export function perchOf(pose, design = null) {
+    const costume = PROPS[design?.prop]?.costume;
+    pose = costume?.acts?.(pose) ?? pose;
+    const rows = FRAMES[frameOf(pose, costume)];
+    return (ROWS_ABOVE + rows.findIndex(row => row[0] !== '.')) * CELL - (pose.up ?? pose.lift ?? 0) * CELL / 2;
 }
 
 /* The magic orb: a ball of light with a whirl inside, rings around it like
  * an atom, and sparks. It is a film (films/orb.js, made from the "Arcane
  * orb" of pixelfx), turned into the colour of the chat. It floats up and
- * down, and it turns faster while Claude works (`pose.spin`).
+ * down, and it turns faster while Claude works.
  *   x0, y0   the top left corner of its room, in pixels
  *   base     its colour
  *   fine     true: on a screen with small pixels, where it can be finer
  */
 function orbParts(add, x0, y0, pose, base, fine) {
-    const time = pose.time ?? 0;
-    y0 = Math.max(0, y0 + Math.round(1.2 * Math.sin(time * 0.17)));
-    filmParts(add, ORB_FILM, x0, y0, pose.spin ?? time, base, fine);
+    y0 = Math.max(0, y0 + Math.round(1.2 * Math.sin(paceOf(pose, [0.4, 1]) * 0.17)));
+    filmParts(add, ORB_FILM, x0, y0, paceOf(pose, PROPS.orb.pace), base, fine);
 }
 
 // Where the middle of the orb is in its room, in pixels.
@@ -1608,15 +1655,16 @@ export const ORB_MIDDLE = filmSize(ORB_FILM).map(side => side / 2);
  */
 function haloParts(add, x0, y0, pose, base, fine) {
     filmParts(add, HALO_FILM, x0 + (BODY.width - filmSize(HALO_FILM)[0]) / 2, y0,
-        pose.time ?? 0, base, fine);
+        paceOf(pose, PROPS.halo.pace), base, fine);
 }
 
 /* Works out a prop as a list of squares (see spriteParts).
  *   name     which one (from PROPS)
  *   x0, y0   where its top left corner goes, in pixels
  *   floor    nothing of it is painted from this row on: below the feet
+ *   arms     how far its left and its right arm are down, in pixels (up: < 0)
  */
-function propParts(add, name, x0, y0, floor, pose, design, fine) {
+function propParts(add, name, x0, y0, floor, pose, design, fine, arms = [0, 0]) {
     const prop = PROPS[name];
     const base = design.accent ?? prop.colors[prop.accent];
     if (prop.magic) {
@@ -1642,7 +1690,8 @@ function propParts(add, name, x0, y0, floor, pose, design, fine) {
     };
 
     const red = bloodOnProp(design);
-    propPicture(name, propStep(prop, pose.time ?? 0)).forEach((row, r) => {
+    const {from = Infinity, wide = 0} = prop.guards ?? {};
+    propPicture(name, propStep(prop, pose)).forEach((row, r) => {
         if (y0 + r < 0 || y0 + r >= floor)
             return;
         for (let c = 0; c < row.length; c++) {
@@ -1655,7 +1704,8 @@ function propParts(add, name, x0, y0, floor, pose, design, fine) {
             let [colour, alpha] = found;
             if (red && speck(x0 + c, r + 40) < red)
                 [colour, alpha] = [BLOOD[speck(c, r) < 60 ? 0 : 1], 1];
-            add(x0 + c, y0 + r, 1, 1, colour, alpha);
+            const down = r < from ? 0 : c < wide ? arms[0] : c >= row.length - wide ? arms[1] : 0;
+            add(x0 + c, y0 + r + down, 1, 1, colour, alpha);
         }
     });
 }
@@ -1673,27 +1723,29 @@ function propParts(add, name, x0, y0, floor, pose, design, fine) {
  *                 time: counts up, for what moves by itself (see animated);
  *                       spin: the same, but faster while Claude works (busy)
  *   colors      {body: [r, g, b], eye: [r, g, b]}  (each 0..1)
- *   design      {prop, accent, blood, kills}
+ *   design      {prop, accent, blood, kills, felled}
  *   fine        true: for a screen with small pixels (200 %). A prop that
  *               is a film has finer pictures for that.
  */
-function spriteParts(pose, colors, design, fine = false) {
+export function spriteParts(pose, colors, design, fine = false) {
     const parts = [];
     // (Everything is measured from the left edge of the body.)
     const left = bodyLeft(design);
     const add = (x, y, w, h, colour, alpha = 1) =>
         parts.push([left + x, y, w, h, colour, alpha]);
 
-    const frame = FRAMES[pose.frame] ? pose.frame : 'stand';
+    const whole = PROPS[design.prop]?.costume;
+    const costume = design.away ? whole?.bare : whole;
+    pose = costume?.acts?.(pose) ?? pose;
+    const frame = frameOf(pose, costume);
     const rows = FRAMES[frame];
     const head = headRow(rows);
-    const costume = design.away ? null : PROPS[design.prop]?.costume;
-    const lift = Math.round((pose.lift ?? 0) * (costume?.hops ?? 1));
+    const lift = pose.up ?? Math.round((pose.lift ?? 0) * (costume?.hops ?? 1));
     const top = ROWS_ABOVE * CELL - lift * CELL / 2;
 
     // What it has on its back is behind it. It goes up with a mascot that
     // hops, out of the picture: that is where the top bar ends.
-    const prop = design.away ? null : PROPS[design.prop];
+    const prop = design.away && !costume ? null : PROPS[design.prop];
     const burns = burning(design) && prop;
     // A king, or one of his people, is painted in layers (see court.js).
     const layers = costume && painter(add, {
@@ -1704,7 +1756,8 @@ function spriteParts(pose, colors, design, fine = false) {
         // (Where they are for one that stands; the painter moves them.)
         eyes: pose.eyesClosed ? [] : [3, 8].map(c =>
             [c * CELL + (pose.look ?? 0), (ROWS_ABOVE + 2) * CELL]),
-    }, pose, design.accent ?? prop.colors[prop.accent]);
+    }, pose, design.accent ?? prop.colors[prop.accent],
+    {rows, headRow: head, body: colors.body, own: !design.accent, level: levelOf(design)});
     const aside = costume?.pulls?.(layers) ?? 0;
     if (layers)
         layers.aside = aside;
@@ -1718,9 +1771,11 @@ function spriteParts(pose, colors, design, fine = false) {
         if (to > from)
             add(x, from, w, to - from, colour, alpha);
     };
+    // (The fire of an angel only glows while it rests.)
+    const flicker = burns ? Math.floor(paceOf(pose, [0.4, 1.15])) : 0;
     if (burns) {
         fireParts(addFire, prop, design.accent ?? prop.colors[prop.accent],
-            pose.time ?? 0, design.kills);
+            flicker, levelOf(design));
     } else if (costume) {
         costume.behind(layers);
     } else if (prop?.on === 'back') {
@@ -1728,28 +1783,35 @@ function spriteParts(pose, colors, design, fine = false) {
             top + head * CELL + (prop.sink ?? 0) - propSize(prop)[1],
             top + ROWS * CELL, pose, design, fine);
     }
+    // (One that has seen enough die has more around it: see levels.js.)
+    const grown = prop?.grown && levelOf(design) > 0 ? prop.grown : null;
+    grown?.behind(add, levelOf(design), pose);
 
     // Body: every filled square, eyes included (they are painted on top).
+    const dim = costume?.dim;
     for (let r = 0; r < ROWS; r++) {
         const row = rows[r];
         let start = -1;
-        for (let c = 0; costume && c < COLS; c++) {
+        for (let c = 0; dim && c < COLS; c++) {
             if (row[c] !== '.') {
-                const k = costume.dim(r - head, c);
+                const k = dim(r - head, c);
                 onBody(c * CELL, top + r * CELL, CELL, CELL,
                     colors.body.map((v, i) => v + (costume.tone[i] - v) * k));
             }
         }
-        for (let c = 0; !costume && c <= COLS; c++) {
+        for (let c = 0; !dim && c <= COLS; c++) {
             const filled = c < COLS && row[c] !== '.';
             if (filled && start < 0) {
                 start = c;
             } else if (!filled && start >= 0) {
-                add(start * CELL, top + r * CELL, (c - start) * CELL, CELL, colors.body);
+                onBody(start * CELL, top + r * CELL, (c - start) * CELL, CELL, colors.body);
                 start = -1;
             }
         }
     }
+
+    // What its body is made of: iron, frost, stone.
+    costume?.skin?.(layers);
 
     // Blood stains, where the body is in this picture.
     bloodParts(onBody, design, rows, top, head, costume?.stains);
@@ -1766,7 +1828,10 @@ function spriteParts(pose, colors, design, fine = false) {
             if (pose.eyesClosed && isUpper)
                 continue;
             // (In a hood there is less room to look around.)
-            onBody(c * CELL + look * (prop?.peeks || costume ? 1 : CELL), top + r * CELL, CELL, CELL, colors.eye);
+            const x = c * CELL + look * (prop?.peeks || costume ? 1 : CELL);
+            if (grown)
+                onBody(x - 1, top + r * CELL, CELL + 2, CELL, grown.EYES.glow, 0.45);
+            onBody(x, top + r * CELL, CELL, CELL, grown?.EYES[isUpper ? 'upper' : 'lower'] ?? colors.eye);
         }
     }
 
@@ -1788,16 +1853,18 @@ function spriteParts(pose, colors, design, fine = false) {
         // A prop never leaves the top of the picture. When the mascot hops
         // high, the prop is pushed down a little instead (the hat slips
         // over the eyes).
+        const arms = [perchOf({frame}) - perchOf({frame: 'stand'}), (HAND_ROW[frame] - HAND_ROW.stand) * CELL];
         propParts(add, design.prop, prop.on === 'head' ? 0 : prop.x, Math.max(0, top + first),
-            top + ROWS * CELL, pose, design, fine);
+            top + ROWS * CELL, pose, design, fine, arms.map(down => down - head * CELL));
     }
 
+    grown?.front(add, levelOf(design), pose);
     if (burns)
-        emberParts(addFire, pose.time ?? 0, design.kills);
+        emberParts(addFire, flicker, levelOf(design));
 
     // The raven that sits on it while it works for the king.
     if (design.raven === 'here')
-        ravenParts(add, 0, perchOf({...pose, lift}), pose.time ?? 0, BIRD_OF[design.lord], design.accent, design.landed);
+        ravenParts(onBody, 0, perchOf({...pose, frame, lift, up: lift}), pose.time ?? 0, BIRD_OF[design.lord], design.accent, design.landed);
 
     // Blood that drips off it.
     dripParts(add, design, rows, top, pose, costume);

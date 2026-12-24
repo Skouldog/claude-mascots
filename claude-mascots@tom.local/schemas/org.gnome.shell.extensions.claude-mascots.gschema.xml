@@ -144,6 +144,9 @@
         <choice value="boneKing"/>
         <choice value="ravenKing"/>
         <choice value="fallenKing"/>
+        <choice value="fireKing"/>
+        <choice value="iceKing"/>
+        <choice value="moonKing"/>
         <choice value="king"/>
       </choices>
       <default>'shadowKing'</default>

@@ -449,10 +449,13 @@ const WHITE = {body: [1, 1, 1], eye: [1, 1, 1]};
  *   colors   its colours (the pieces have the colour of its body)
  *   flash    false: it is not white for a moment first (bones have squeezed
  *            it thin already)
+ *   leaves   what is special about what is left of it: {high: all of it
+ *            comes from so many pixels further up, pieces: the colours of
+ *            the pieces, if they are not those of its body}
  * Everything in it is measured from the top left corner of the mascot's
  * drawing surface.
  */
-export function makeBurst(pose, colors, flash = true) {
+export function makeBurst(pose, colors, flash = true, {high = 0, pieces = null} = {}) {
     const bits = [];
     const fling = (speedMin, speedMax, size, colour) => {
         // Up and to the sides, hardly ever straight down.
@@ -460,9 +463,10 @@ export function makeBurst(pose, colors, flash = true) {
         const speed = speedMin + Math.random() * (speedMax - speedMin);
         bits.push({
             x: 3 + Math.random() * (BODY.width - 6 - size),
-            y: BODY.top + 2 + Math.random() * (BODY.height - 6),
+            y: BODY.top + 2 + Math.random() * (BODY.height - 6) - high,
             vx: Math.cos(turn) * speed,
-            vy: Math.sin(turn) * speed,
+            // (From up there most of it just falls.)
+            vy: Math.sin(turn) * speed * (high ? 0.3 : 1),
             size,
             colour,
         });
@@ -470,7 +474,7 @@ export function makeBurst(pose, colors, flash = true) {
 
     const dark = colors.body.map(v => v * 0.78);
     for (let i = 0; i < PIECES; i++)
-        fling(40, 105, 2, i % 3 === 0 ? dark : colors.body);
+        fling(40, 105, 2, pieces ? pieces[i % pieces.length] : i % 3 === 0 ? dark : colors.body);
     for (let i = 0; i < DROPS; i++) {
         fling(35, 165, Math.random() < 0.3 ? 2 : 1,
             BLOOD_COLORS[Math.floor(Math.random() * BLOOD_COLORS.length)]);

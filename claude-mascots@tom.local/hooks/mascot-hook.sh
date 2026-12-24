@@ -14,6 +14,13 @@
 #   done     Claude has finished                    -> mascot waits in the corner
 #   waiting  Claude needs an answer or a permission -> mascot hops in the corner
 #
+# And one more that only Claude itself can tell: it has finished its answer,
+# but it is not your turn, because it waits for its helper agents. It says so
+# with a last line of its own: "Turn: False". The note then still says "done"
+# (an older extension knows nothing else), and "turn": false next to it. How
+# long the extension believes that is decided in turn.js. With "Turn: True" as
+# the last line it is "turn": true, and the mascot hops until you come.
+#
 # The note also carries the colour of the chat (the one set with /color), so
 # the mascot can wear it, whether the session is a background chat, and how
 # long the chat is by now (a number of tokens), for the ball and chain. And if
@@ -40,9 +47,11 @@ mkdir -p "$dir" 2>/dev/null || exit 0
 # For looking at what Claude sends: create the file ".debug" in that folder.
 [ -e "$dir/.debug" ] && printf '%s\n' "$input" >> "$dir/.debug.log"
 
+# (`turn`: only the last line of Claude's answer counts, and only its end is
+# looked at, so a long answer takes no longer. \x60 is a backtick.)
 sid='' event='' typed='' from='' cwd='' source='' reason='' ntype='' tool='' agent='' transcript=''
-atype='' sent='' sentname='' listed='' helpers=''
-eval "$(printf '%s' "$input" | jq -r '@sh "sid=\(.session_id // "") event=\(.hook_event_name // "") typed=\(if .source then .source == "user" else (.prompt // "") | tostring | test("^\\s*(<task-notification>|<agent-message|<cross-session-message|\\[Cross-session |Another Claude session sent a message:)") | not end) from=\(first((.prompt // "") | tostring | capture("^\\s*<cross-session-message[^>]*/cc-socks/(?<p>[0-9]+)\\.sock").p) // "") cwd=\(.cwd // "") source=\(.source // "") reason=\(.reason // "") ntype=\(.notification_type // "") tool=\(.tool_name // "") agent=\(.agent_id // "") transcript=\(.transcript_path // "") atype=\(.agent_type // "") sent=\(.tool_response | if type == "object" then (if .isAsync == true then .agentId else .resumedAgentId end) // "" else "" end) sentname=\(.tool_response | if type == "object" then .description // "" else "" end | tostring | gsub("\\s+"; " ")) listed=\(.background_tasks | type == "array") helpers=\([.background_tasks[]? | select(.type == "subagent") | "\(.id) \(.description // "" | gsub("\\s+"; " "))"] | join("\n"))"' 2>/dev/null)" || exit 0
+atype='' sent='' sentname='' listed='' helpers='' turn='' tasks=0
+eval "$(printf '%s' "$input" | jq -r '@sh "sid=\(.session_id // "") event=\(.hook_event_name // "") typed=\(if .source then .source == "user" else (.prompt // "") | tostring | test("^\\s*(<task-notification>|<agent-message|<cross-session-message|\\[Cross-session |Another Claude session sent a message:)") | not end) from=\(first((.prompt // "") | tostring | capture("^\\s*<cross-session-message[^>]*/cc-socks/(?<p>[0-9]+)\\.sock").p) // "") cwd=\(.cwd // "") source=\(.source // "") reason=\(.reason // "") ntype=\(.notification_type // "") tool=\(.tool_name // "") agent=\(.agent_id // "") transcript=\(.transcript_path // "") atype=\(.agent_type // "") sent=\(.tool_response | if type == "object" then (if .isAsync == true then .agentId else .resumedAgentId end) // "" else "" end) sentname=\(.tool_response | if type == "object" then .description // "" else "" end | tostring | gsub("\\s+"; " ")) listed=\(.background_tasks | type == "array") helpers=\([.background_tasks[]? | select(.type == "subagent") | "\(.id) \(.description // "" | gsub("\\s+"; " "))"] | join("\n")) turn=\(first(if .hook_event_name == "Stop" then .last_assistant_message | strings | .[-400:] | sub("[\\s*_\\x60]+\\z"; "") | split("\n") | last // "" | capture("\\A[\\s*_\\x60]*turn[\\s*_\\x60]*:[\\s*_\\x60]*(?<t>true|false)\\z"; "i").t | ascii_downcase else empty end) // "") tasks=\([(.background_tasks | arrays | .[] | objects | select(.type != "subagent")), (.session_crons | arrays | .[])] | length)"' 2>/dev/null)" || exit 0
 
 # The session id becomes a file name, so accept only harmless characters.
 case "$sid" in
@@ -104,6 +113,11 @@ look() {
         *'"status":"working"'*) state=working ;;
         *'"status":"done"'*) state=done ;;
         *'"status":"waiting"'*) state=waiting ;;
+    esac
+    # (Claude waits for its helpers, or says that it is your turn.)
+    case "$state$line" in
+        done*'"turn":false'*) state=watching ;;
+        done*'"turn":true'*) state=calling ;;
     esac
 }
 
@@ -325,6 +339,10 @@ case "$event" in
         ;;
     Stop | StopFailure)
         status=done
+        case "$turn" in
+            false) status=watching ;;
+            true) status=calling ;;
+        esac
         ;;
     SessionEnd)
         # /clear and /resume end the chat, but the same Claude goes on with
@@ -345,10 +363,12 @@ esac
 
 # Nothing new: do not wake the extension. (Starting a session and sending a
 # message are always written, because the extension uses that moment to
-# learn which window belongs to the session.)
+# learn which window belongs to the session. So is a chat that says again
+# whose turn it is: its helpers may be others by now, and you may have seen
+# to the last call.)
 if [ "$status" = "$current" ]; then
-    case "$event" in
-        SessionStart | UserPromptSubmit | Job) ;;
+    case "$event/$status" in
+        SessionStart/* | UserPromptSubmit/* | Job/* | */watching | */calling) ;;
         *) exit 0 ;;
     esac
 fi
@@ -468,10 +488,26 @@ case "$ctx" in
         ;;
 esac
 
+# A chat that waits for its helpers also says how much else it had going on in
+# the background, and where the conversations of its helpers are kept: as long
+# as those grow, somebody is still at work.
+agents=''
+case "$status" in
+    watching)
+        status=done
+        [ -n "$transcript" ] && agents="${transcript%.jsonl}/subagents"
+        ;;
+    calling) status=done ;;
+    *) turn='' ;;
+esac
+
 tmp="$dir/.$sid.$$.tmp"
 jq -cn --arg id "$sid" --arg status "$status" --arg event "$event" \
     --arg cwd "$cwd" --arg color "$color" --arg kind "$kind" --arg source "$source" --arg by "$by" \
     --argjson from "${from:-0}" --argjson pid "$pid" --argjson ctx "$ctx" --argjson ts "$(date +%s%3N)" \
-    '{session_id: $id, status: $status, event: $event, source: $source, cwd: $cwd, color: $color, kind: $kind, by: $by, from: $from, pid: $pid, ctx: $ctx, ts: $ts}' \
+    --arg turn "$turn" --argjson tasks "${tasks:-0}" --arg agents "$agents" \
+    '{session_id: $id, status: $status, event: $event, source: $source, cwd: $cwd, color: $color, kind: $kind, by: $by, from: $from, pid: $pid, ctx: $ctx, ts: $ts}
+        + if $turn == "false" then {turn: false, tasks: $tasks, agents: $agents}
+          elif $turn == "true" then {turn: true} else {} end' \
     > "$tmp" 2>/dev/null && mv -f "$tmp" "$file"
 exit 0

@@ -55,7 +55,7 @@ check "hook script can be run" test -x "$ext/hooks/mascot-hook.sh"
 check "settings window copied" test -f "$ext/prefs.js"
 check "settings prepared" test -s "$ext/schemas/gschemas.compiled"
 check "settings can be read, sounds are off" test "$(mascot_setting get sounds-enabled)" = false
-check "extras copied" test -f "$ext/extras.js" -a -f "$ext/graves.js" -a -f "$ext/weather.js" -a -f "$ext/cloth.js" -a -f "$ext/fate.js" -a -f "$ext/royal.js" -a -f "$ext/helpers.js" -a -f "$ext/ravens.js" -a -f "$ext/painter.js" -a -f "$ext/court.js" -a -f "$ext/bound.js" -a -f "$ext/chests.js" -a -f "$ext/chestfilm.js" -a -f "$ext/wings.js" -a -f "$ext/worm.js" -a -f "$ext/spear.js" -a -f "$ext/angel.js"
+check "extras copied" test -f "$ext/extras.js" -a -f "$ext/graves.js" -a -f "$ext/weather.js" -a -f "$ext/cloth.js" -a -f "$ext/fate.js" -a -f "$ext/royal.js" -a -f "$ext/helpers.js" -a -f "$ext/ravens.js" -a -f "$ext/painter.js" -a -f "$ext/court.js" -a -f "$ext/bound.js" -a -f "$ext/chests.js" -a -f "$ext/chestfilm.js" -a -f "$ext/wings.js" -a -f "$ext/worm.js" -a -f "$ext/spear.js" -a -f "$ext/angel.js" -a -f "$ext/turn.js" -a -f "$ext/levels.js" -a -f "$ext/desert.js" -a -f "$ext/icarus.js" -a -f "$ext/flow.js" -a -f "$ext/row.js" -a -f "$ext/shadowstage.js" -a -f "$ext/branch.js" -a -f "$ext/change.js" -a -f "$ext/crush.js" -a -f "$ext/wing.js"
 check "films copied, with their license" test -f "$ext/films.js" -a -f "$ext/films/orb.js" -a -f "$ext/films/pixelfx-LICENSE"
 check "all films copied" test "$(ls "$ext/films" | grep -c '\.js$')" = "$(ls "$repo/$uuid/films" | grep -c '\.js$')" -a -f "$ext/films/portal.js"
 check "the extras are off" test "$(mascot_setting get graves) $(mascot_setting get fate) $(mascot_setting get chains)" = "false false false"

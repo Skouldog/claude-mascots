@@ -34,7 +34,7 @@ export const CHEST = {
  *   chance   how many of 100 chests hold one
  *   back     the coins you get for one you have already
  *   price    what a look costs without a chest: about twice of what it costs
- *            with chests on average (all looks together: 30000 and 15000)
+ *            with chests on average (all looks together: 48000 and 24000)
  *   once     true: none comes twice while one is missing
  *   counts   true: it counts whom it kills, for ever
  */
@@ -53,6 +53,48 @@ export const IN_CHESTS = Object.fromEntries(Object.keys(TIERS).map(tier =>
     [tier, Object.keys(PROPS).filter(name => PROPS[name].tier === tier)]));
 
 export const tierOf = name => TIERS[PROPS[name]?.tier] ?? null;
+
+/* What a look can do, for the ladder of the tiers in the settings. This is the
+ * only place that says so: change it here when a look learns something.
+ * (dev/test-looks.js checks what can be checked.)
+ *   word    what it is called
+ *   says    what that means
+ *   from    the lowest tier that is meant to have it. All above have it, too.
+ *   looks   which looks have it. Without this: all from that tier on.
+ *           The settings show how many of a tier do, if it is not all of them.
+ */
+export const SKILLS = {
+    look: {word: 'Own look', says: 'Drawn for this look alone', from: 'common'},
+    idle: {word: 'Idle', says: 'Calm while Claude rests: it blinks, and lies down until you ask something', from: 'common'},
+    work: {word: 'Work', says: 'Busy while Claude works, and it hops when Claude needs you', from: 'common'},
+    gear: {
+        word: 'Gear works, too', says: 'What it wears or holds moves differently while Claude works', from: 'rare',
+        looks: ['banner', 'necroStaff', 'halo', 'samurai', 'frostStag', 'fallenAngel', 'zeus', 'nomad',
+            'windRose', 'stoneWreath', 'sunWheel', 'goldenGates'],
+    },
+    effect: {word: 'Own effect', says: 'Something about it lives, also at rest', from: 'epic'},
+    kill: {
+        word: 'Own kill', says: 'It kills in a way that was made for it', from: 'epic',
+        looks: ['halo', 'samurai', 'demon', 'fallenAngel', 'zeus', 'nomad', 'windRose', 'stoneWreath', 'sunWheel',
+            'goldenGates', 'frostStag'],
+    },
+    place: {word: 'Own place', says: 'If mascots stand in the title bars, it does so in a place of its own', from: 'legendary'},
+    count: {word: 'Kill counter', says: 'It counts whom it kills, for ever', from: 'legendary'},
+    change: {
+        word: 'Deaths change it',
+        says: 'With all it kills and all that die right next to it, it looks mightier, until its chat is closed',
+        from: 'legendary',
+    },
+};
+
+// Which looks of a tier have this skill.
+export function whoCan(skill, tier) {
+    const order = Object.keys(TIERS);
+    const {from, looks} = SKILLS[skill];
+    if (order.indexOf(tier) < order.indexOf(from))
+        return [];
+    return IN_CHESTS[tier].filter(name => !looks || looks.includes(name));
+}
 
 const pick = (list, random) => list[Math.min(list.length - 1, Math.floor(random() * list.length))];
 
@@ -130,7 +172,11 @@ export function buyLook(settings, name) {
 
 export const countsKills = name => Boolean(tierOf(name)?.counts);
 
+// (A look that counted once and does not any more keeps its number, but it is
+// not shown.)
 export function killsOf(settings, name) {
+    if (!countsKills(name))
+        return 0;
     return settings?.get_value('kills').deepUnpack()[name] ?? 0;
 }
 

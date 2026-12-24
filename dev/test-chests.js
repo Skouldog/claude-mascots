@@ -43,11 +43,11 @@ const ALL = Object.values(IN_CHESTS).flat();
 const names = Object.keys(TIERS);
 
 print('== what there is');
-check('17 looks in the chests: 6, 5, 3 and 3', names.map(t => IN_CHESTS[t].length).join() === '6,5,3,3');
+check('22 looks in the chests: 6, 5, 5 and 6', names.map(t => IN_CHESTS[t].length).join() === '6,5,5,6');
 check('the chances make 100', names.reduce((n, t) => n + TIERS[t].chance, 0) === 100);
 check('the free looks are not in them', Object.keys(PROPS).filter(n => isOwned(n)).every(n => !ALL.includes(n)));
 check('no king and none of his people are in them', ALL.every(n => !PROPS[n].royal && !PROPS[n].court));
-check('all looks without chests: 30000 coins', ALL.reduce((n, l) => n + tierOf(l).price, 0) === 30000);
+check('all looks without chests: 48000 coins', ALL.reduce((n, l) => n + tierOf(l).price, 0) === 48000);
 check('the rarer, the dearer', names.every((t, i) => !i || TIERS[t].price > TIERS[names[i - 1]].price));
 
 print('== the chances');
@@ -157,12 +157,12 @@ print('== without a chest');
 {
     let s = person({coins: 4399});
     let before = state(s);
-    check('4399 coins are not enough for Zeus', !buyLook(s, 'zeus') && state(s) === before);
+    check('4399 coins are not enough for the fallen angel', !buyLook(s, 'fallenAngel') && state(s) === before);
     s = person({coins: 4400});
-    check('4400 are, and it is yours then', buyLook(s, 'zeus') && coinsLeft(s) === 0 && isOwned('zeus', s.get_strv('unlocked')));
-    s = person({coins: 9000, unlocked: ['zeus']});
+    check('4400 are, and it is yours then', buyLook(s, 'fallenAngel') && coinsLeft(s) === 0 && isOwned('fallenAngel', s.get_strv('unlocked')));
+    s = person({coins: 9000, unlocked: ['fallenAngel']});
     before = state(s);
-    check('nothing is paid twice', !buyLook(s, 'zeus') && state(s) === before);
+    check('nothing is paid twice', !buyLook(s, 'fallenAngel') && state(s) === before);
     check('kings, free looks and nonsense are not for sale', ['shadowKing', 'king', 'sword', 'nonsense'].every(l => !buyLook(s, l)) && state(s) === before);
 }
 
@@ -184,7 +184,7 @@ print('== many people, until each has all looks');
     }
     paid.sort((a, b) => a - b);
     const mean = paid.reduce((a, b) => a + b, 0) / n;
-    check('about 15000 coins on average', Math.abs(mean - 15000) < 500,
+    check('about 24000 coins on average', Math.abs(mean - 24000) < 700,
         `${Math.round(mean)}, ${(chests / n).toFixed(1)} chests, one in 20 pays ${paid[Math.floor(n * 0.95)]} or more`);
 
     // And with real settings: open and buy, in any order.
@@ -218,9 +218,17 @@ print('== many people, until each has all looks');
 print('== counting kills');
 {
     const s = person();
-    check('Zeus counts', countKill(s, 'zeus') === 1 && countKill(s, 'zeus') === 2 && killsOf(s, 'zeus') === 2);
-    check('each for itself', countKill(s, 'nomad') === 1 && killsOf(s, 'zeus') === 2 && killsOf(s, 'fallenAngel') === 0);
-    check('the others do not count', countKill(s, 'halo') === 0 && countKill(s, 'sword') === 0 && countKill(null, 'zeus') === 0);
+    check('the fallen angel counts', countKill(s, 'fallenAngel') === 1 && countKill(s, 'fallenAngel') === 2 && killsOf(s, 'fallenAngel') === 2);
+    check('each for itself', countKill(s, 'nomad') === 1 && killsOf(s, 'fallenAngel') === 2 && killsOf(s, 'windRose') === 0);
+    check('the others do not count', countKill(s, 'halo') === 0 && countKill(s, 'sword') === 0 && countKill(null, 'nomad') === 0);
+
+    // Zeus was legendary once. Who has him keeps him, and what he had counted.
+    const old = person({coins: 400, unlocked: ['zeus']});
+    old.set_value('kills', new GLib.Variant('a{su}', {zeus: 7, nomad: 2}));
+    check('Zeus is epic now, and does not count any more', PROPS.zeus.tier === 'epic' && countKill(old, 'zeus') === 0 && killsOf(old, 'zeus') === 0);
+    countKill(old, 'nomad');
+    check('what he had counted is still there', old.get_value('kills').deepUnpack().zeus === 7 && killsOf(old, 'nomad') === 3);
+    check('who has him keeps him', isOwned('zeus', old.get_strv('unlocked')) && !buyLook(old, 'zeus'));
 }
 
 print(failed ? `\n${failed} checks failed.` : '\nAll checks passed.');

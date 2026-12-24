@@ -7,7 +7,8 @@
  * It is painted by GNOME Shell on top of the window, in the empty part of
  * the title bar left of the title. (A program from outside cannot put
  * anything into the title bar of a terminal.) It takes no clicks: they go to
- * the title bar. If there is little room, the lines go first, then all of it.
+ * the title bar. If there is little room, less is seen of a wide place, then
+ * the lines go, then all of it. The title is never in its way.
  */
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -16,7 +17,7 @@ import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
 import St from 'gi://St';
 
-import {HEIGHT, PLACES, ageFor, drawLife, drawPlace, placeWidth} from './places.js';
+import {HEIGHT, ageFor, cutOf, drawLife, drawPlace, homeOf, isLively, paceOf, paintsAll} from './places.js';
 import {animated, pictureStep} from './sprites.js';
 
 // Terminals whose title bar has room at the left.
@@ -25,7 +26,7 @@ export const ROOMY_WINDOWS = /ptyxis|gnome-terminal|org\.gnome\.terminal|kgx|org
 const TOP = 2;              // from the top of the window to the place
 const LEFT = 46;            // room for the button for a new tab
 const BUTTON = 37;          // and for each window button, if they are at the left
-const RIGHT = 84;           // room for the menu buttons at the right
+const RIGHT = 102;          // room for the menu buttons at the right
 const KEEP_OFF = 12;        // room between all of it and the title
 const GAP = 7;              // between the place and the lines
 const WORDS = 28;           // room for "5h" and "week"
@@ -33,6 +34,7 @@ const LINE = 56;            // how long a line is
 const THICK = 3;
 const ROWS = [[15, '5h', 'fiveHour'], [30, 'week', 'week']];    // where the lines are
 const PALE = 160;           // how solid it is while another window is in front
+const EASE = 0.12;          // how fast a place gets going when Claude begins to work
 
 // Grey, so it can be read in a dark title bar and in a light one. (Which of
 // the two a terminal has does not always follow GNOME's own setting.)
@@ -44,6 +46,21 @@ const FULL = [0.93, 0.33, 0.31];
 
 function lineColour(percent) {
     return percent >= 90 ? FULL : percent >= 75 ? HIGH : CALM;
+}
+
+// Terminals that can be told to be light or dark: where they keep that. (All
+// others go by GNOME's own setting, and so do these if they were not told.)
+const TERMINALS = [
+    [/ptyxis/i, 'org.gnome.Ptyxis', 'interface-style', {light: true, dark: false}],
+    [/kgx|console/i, 'org.gnome.Console', 'theme', {day: true, night: false}],
+    [/terminal/i, 'org.gnome.Terminal.Legacy.Settings', 'theme-variant', {light: true, dark: false}],
+];
+
+// The settings of the terminal of a window: {settings, key, means}, or null.
+function terminalOf(window) {
+    const [, schema, key, means] = TERMINALS.find(([name]) => name.test(window.get_wm_class() ?? '')) ?? [];
+    const found = schema && Gio.SettingsSchemaSource.get_default()?.lookup(schema, true);
+    return found?.has_key(key) ? {settings: new Gio.Settings({settings_schema: found}), key, means} : null;
 }
 
 export const TitleBar = GObject.registerClass(
@@ -63,7 +80,10 @@ class TitleBar extends St.Widget {
         this._desktop = desktop;
         this._usage = {fiveHour: null, week: null};
         this._pose = {frame: 'stand', lift: 0, eyesClosed: false, look: 0, twinkle: false};
-        this._step = 0;
+        this._step = 0;             // how far what moves in the place has come
+        this._beat = -1;
+        // For a place that paints all of it itself (see icarus.js).
+        this._now = {used: 0, time: 0, speed: 0, way: 0};
         this._stillKey = '';
         this._lifeKey = '';
 
@@ -76,10 +96,12 @@ class TitleBar extends St.Widget {
 
         // To find out how long the title is.
         this._title = new Clutter.Text();
+        this._terminal = terminalOf(window);
 
         const signals = [
             [window, 'size-changed'], [window, 'notify::title'], [window, 'notify::fullscreen'],
-            [desktop, 'changed::font-name'],
+            [desktop, 'changed::font-name'], [desktop, 'changed::color-scheme'],
+            ...this._terminal ? [[this._terminal.settings, `changed::${this._terminal.key}`]] : [],
         ].map(([object, signal]) => [object, object.connect(signal, () => this.place())]);
         this.connect('destroy', () => {
             for (const [object, id] of signals)
@@ -124,6 +146,12 @@ class TitleBar extends St.Widget {
             Math.min((all - title) / 2, all - RIGHT - (right ?? 0) - title) - KEEP_OFF];
     }
 
+    // Is its title bar light?
+    get _light() {
+        const {settings, key, means} = this._terminal ?? {};
+        return means?.[settings.get_string(key)] ?? this._desktop.get_string('color-scheme') !== 'prefer-dark';
+    }
+
     // Put it where it belongs, as big as there is room for.
     place() {
         const {mascot} = this;
@@ -132,15 +160,20 @@ class TitleBar extends St.Widget {
             return;
         }
         const [from, to] = this._room();
-        const width = placeWidth(mascot.design.place, mascot.portrait);
+        // (With another look it can be at home somewhere else.)
+        this._home = homeOf(mascot.portrait);
         const {fiveHour, week} = this._usage;
         const known = fiveHour !== null || week !== null;
-        this._lines = known && from + width + GAP + WORDS + LINE <= to;
-        this._linesAt = width + GAP;
-        if (from + width > to) {
+        const used = Math.max(fiveHour ?? 0, week ?? 0);
+        const cut = known ? cutOf(this._home, mascot.portrait, to - from - GAP - WORDS - LINE, used) : null;
+        this._lines = cut !== null;
+        this._cut = cut ?? cutOf(this._home, mascot.portrait, to - from, used);
+        if (!this._cut) {
             this.hide();
             return;
         }
+        const {width} = this._cut;
+        this._linesAt = width + GAP;
 
         const s = this._scale;
         const frame = this._window.get_frame_rect();
@@ -154,9 +187,11 @@ class TitleBar extends St.Widget {
         // (It stays on top of what the window itself shows.)
         this._actor.set_child_above_sibling(this, null);
 
-        this._age = ageFor(Math.max(fiveHour ?? 0, week ?? 0));
-        const key = JSON.stringify([mascot.design.place, this._age, mascot.design.accent, all,
-            this._lines && [fiveHour, week]]);
+        this._age = ageFor(used);
+        this._now.used = used;
+        this._isLight = this._light;
+        const key = JSON.stringify([this._home, this._cut, this._age, mascot.design.accent, all,
+            this._isLight, this._lines && [fiveHour, week], paintsAll(this._home) && used]);
         if (key !== this._stillKey) {
             this._stillKey = key;
             this._still.queue_repaint();
@@ -171,15 +206,27 @@ class TitleBar extends St.Widget {
         const working = this.mascot.status === 'working';
         this._pose = {
             ...this._pose,
-            frame: working ? Math.floor(tick / 4) % 2 ? 'workB' : 'workA' : 'stand',
+            // (One that waits for its agents sits.)
+            frame: working ? Math.floor(tick / 4) % 2 ? 'workB' : 'workA'
+                : this.mascot.status === 'watching' ? 'loaf' : 'stand',
             eyesClosed: tick % 47 < 2,
             time: tick,
             spin: tick * (working ? 2.4 : 1),
             busy: working,
         };
-        this._step = Math.floor(tick / 2);
-        const lively = PLACES[this.mascot.design.place].lively[this._age];
-        const key = `${this._pose.frame}/${this._pose.eyesClosed}/${lively ? this._step : ''}` +
+        if (Math.floor(tick / 2) !== this._beat) {
+            this._beat = Math.floor(tick / 2);
+            this._step += paceOf(this._home, working);
+        }
+        const all = paintsAll(this._home);
+        if (all) {
+            const speed = this._now.speed + (Number(working) - this._now.speed) * EASE;
+            this._now.speed = Math.abs(speed - Number(working)) < 0.02 ? Number(working) : speed;
+            this._now.way += this._now.speed;
+            this._now.time = tick;
+        }
+        const lively = isLively(this._home, this._age);
+        const key = all ? `${this._step}` : `${this._pose.frame}/${this._pose.eyesClosed}/${lively ? this._step : ''}` +
             `/${animated(this.mascot.portrait) ? pictureStep(this.mascot.portrait, tick) : ''}`;
         if (key !== this._lifeKey) {
             this._lifeKey = key;
@@ -191,7 +238,7 @@ class TitleBar extends St.Widget {
         const cr = this._still.get_context();
         const px = this._still.get_surface_size()[0] / (this._still.width / this._scale);
         const {design} = this.mascot;
-        drawPlace(cr, px, design.place, this._age, design.accent);
+        drawPlace(cr, px, this._home, this._age, design.accent, {cut: this._cut, light: this._isLight, used: this._now.used});
         if (this._lines)
             this._paintLines(cr, px);
         cr.$dispose();
@@ -228,7 +275,7 @@ class TitleBar extends St.Widget {
         const cr = this._life.get_context();
         const px = this._life.get_surface_size()[0] / (this._life.width / this._scale);
         const {design, portrait} = this.mascot;
-        drawLife(cr, px, design.place, this._age, design.accent, this._step, this._pose, portrait);
+        drawLife(cr, px, this._home, this._age, design.accent, this._step, this._pose, portrait, this._cut, this._now);
         cr.$dispose();
     }
 });

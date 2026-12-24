@@ -14,13 +14,24 @@
  *
  *   name       what it is called
  *   royal      true: a king. Nobody else wears it.
+ *   vines      true: a king who has his people bound and crushed (see flow.js)
  *   court      the name of the king it belongs to. Only his people wear it.
  *   accent, colors   as with a prop: what takes the colour of the chat
  *   costume    {left, right    how far it reaches out to each side of the body
+ *               bare           the same without what it has sent off, while
+ *                              that is away (see `away` in sprites.js)
  *               hops           how high it hops, compared to the others (1):
  *                              a tall hat would leave the bar
  *               dim(r, c)      how dark square c of row r of the body is, 0 to 1
  *               tone           and the colour of that darkness
+ *               skin(c)        or a picture of what its body is made of
+ *               frame(pose)    if it cannot move as others do: which picture
+ *                              of its body is seen instead (or null)
+ *               acts(pose)     if it does something else than the others: the
+ *                              pose that is seen instead. (`up` in it is how
+ *                              many pixels it is off the ground.)
+ *               rests          at rest a new picture every so many steps
+ *                              is enough (default 1)
  *               behind(c), eyes(c), front(c)      paint its layers}
  *
  * The layers get the painter `c`, see painter(). All sizes are in pixels of a
@@ -29,9 +40,12 @@
  * are on the row above y = 26. The painter moves all of it with the mascot.
  */
 import {
-    BONE_BIRD, FALLEN_BIRD, RAVEN_BIRD, SHADOW_BIRD,
+    BONE_BIRD, FALLEN_BIRD, FIRE_BIRD, ICE_BIRD, MOON_BIRD, RAVEN_BIRD, SHADOW_BIRD,
 } from './ravens.js';
-import {BONDS} from './bound.js';
+import {vines} from './bound.js';
+import {CAPTIVES} from './captives.js';
+import {fireKing, iceKing, moonKing} from './elements.js';
+import {LEGENDS} from './legends.js';
 import {dark, dusk, hex, lit, noise, palette, shiningEyes, within} from './painter.js';
 // ---- the shadow king -----------------------------------------------------------
 
@@ -72,27 +86,33 @@ const SHADOW_CLOAK = [
     '.HhhhddddddddddddddddddddddhhddD',
 ];
 const shadowKing = {
-    hops: 0.5,
+    hops: 0.5, rests: 2,
     left: 8, right: 8,
     tone: [0.03, 0.03, 0.07],
     dim: (r, c) => r < 5 ? (c < 3 || c > 8 || r < 2 ? 0.85 : 0.68) : within(0.62 + (r - 5) * 0.07, 0, 0.9),
     behind(c) {
+        // (Only a little smoke while he rests. It gets thick while Claude works.)
         const colors = [NIGHT.H, NIGHT.h, NIGHT.e];
-        c.smoke(-6, 24, 8, colors, {seed: 3, high: 20, count: 7});
-        c.smoke(23, 24, 7, colors, {seed: 8, high: 20, count: 7});
+        const how = [{high: 15, count: 5, slow: 3}, {high: 23, count: 14}, {high: 23, count: 14}][c.lively];
+        c.smoke(-6, 24, 8, colors, {seed: 3, ...how});
+        c.smoke(23, 24, 7, colors, {seed: 8, ...how});
         c.art(SHADOW_CLOAK, NIGHT, -4, 18);
         // At its hem the cloak goes up in smoke.
         for (let i = 0; i < 34; i++) {
-            const k = noise(i, Math.floor(c.step / 2), 3);
+            const k = noise(i, Math.floor(c.step / (c.lively ? 2 : 8)), 3);
             if (k > 0.35)
                 c.dot(NIGHT[i < 5 ? 'H' : 'h'], -5 + i, 24 + Math.floor(k * 1.9), 1, 1, 0.9 - k * 0.5, 'floor');
         }
     },
     front(c) {
         c.art(SHADOW_HOOD, NIGHT, -2, 0);
-        // Slanted eyes that shine out of the hood.
+        // Slanted eyes that shine out of the hood. (At work their glow comes
+        // and goes.)
+        const flares = c.lively && c.step % 8 < 4;
         c.where.eyes.forEach(([x, y], i) => {
-            c.dot(c.base, x - 1, y, 4, 5, 0.18);
+            c.dot(c.base, x - 1, y, 4, 5, flares ? 0.42 : 0.18);
+            if (flares)
+                c.dot(c.base, x - 2, y + 1, 6, 3, 0.2);
             c.dot(c.base, x, y + 1, 2, 3);
             c.dot(c.base, x + (i ? 2 : -1), y, 1, 2, 0.9);
             c.dot(lit(c.base, 0.85), x + (i ? 0 : 1), y + 2, 1, 2);
@@ -411,25 +431,42 @@ const look = (name, base, costume, more) => ({
     name, on: 'body', accent: 'A', colors: {A: hex(base)}, costume, ...more,
 });
 const ICE = '#59b7e8', SOUL = '#45e08f', VIOLET = '#a56bf5', EMBER = '#e0342c';
+const FLAME = '#ff8f26', FROST = '#7fe3ff', MOON = '#c9cdee';
 
 // What the kings and their people wear, by name (they join PROPS).
 export const COSTUMES = {
-    shadowKing: look('Shadow king', ICE, shadowKing, {royal: true}),
+    shadowKing: look('Shadow king', ICE, shadowKing, {royal: true, vines: true}),
     boneKing: look('Bone king', SOUL, boneKing, {royal: true}),
     ravenKing: look('Raven king', VIOLET, ravenKing, {royal: true}),
     fallenKing: look('Fallen king', EMBER, fallenKing, {royal: true}),
+    // (See elements.js.)
+    fireKing: look('Fire king', FLAME, fireKing, {royal: true}),
+    iceKing: look('Ice king', FROST, iceKing, {royal: true}),
+    moonKing: look('Moon king', MOON, moonKing, {royal: true}),
 
-    // (See bound.js.)
-    shadowSmoke: look('Bound by smoke', ICE, BONDS.smoke, {court: 'shadowKing'}),
-    shadowPitch: look('Bound by pitch', ICE, BONDS.pitch, {court: 'shadowKing'}),
-    shadowCloth: look('Bound by cloth', ICE, BONDS.cloth, {court: 'shadowKing'}),
-    shadowRoots: look('Bound by roots', ICE, BONDS.roots, {court: 'shadowKing'}),
-    shadowCobwebs: look('Bound by cobwebs', ICE, BONDS.cobwebs, {court: 'shadowKing'}),
-    shadowThorns: look('Bound by thorns', ICE, BONDS.thorns, {court: 'shadowKing'}),
+    // (See bound.js, and flow.js for what becomes of them.)
+    shadowThorns: look('Bound by thorns', ICE, vines, {court: 'shadowKing'}),
 
     boneClub: look('Skeleton', SOUL, skeleton, {court: 'boneKing'}),
     ravenMask: look('Plumed one', VIOLET, plumed, {court: 'ravenKing'}),
     fallenKnight: look('Broken knight', EMBER, knight, {court: 'fallenKing'}),
+
+    // (See captives.js.)
+    fireAblaze: look('Ablaze', FLAME, CAPTIVES.ablaze, {court: 'fireKing'}),
+    fireChains: look('In glowing chains', FLAME, CAPTIVES.chained, {court: 'fireKing'}),
+    fireAshes: look('To ashes', FLAME, CAPTIVES.toAshes, {court: 'fireKing'}),
+    iceBlock: look('In a block of ice', FROST, CAPTIVES.frozen, {court: 'iceKing'}),
+    iceHalf: look('Half frozen', FROST, CAPTIVES.halfFrozen, {court: 'iceKing'}),
+    moonThreads: look('On the threads of the moon', MOON, CAPTIVES.onThreads, {court: 'moonKing'}),
+    moonCrescent: look('Chained to the crescent', MOON, CAPTIVES.toCrescent, {court: 'moonKing'}),
+    moonDark: look('Swallowed by the new moon', MOON, CAPTIVES.swallowed, {court: 'moonKing'}),
+
+    // Looks for everyone, from the chests: they have a tier. (See legends.js.)
+    windRose: look('Wind rose', '#e0463a', LEGENDS.windRose, {tier: 'legendary'}),
+    stoneWreath: look('Stone wreath', '#7fe25c', LEGENDS.stoneWreath, {tier: 'legendary'}),
+    sunWheel: look('Sun wheel', '#d9432f', LEGENDS.sunWheel, {tier: 'legendary'}),
+    goldenGates: look('Golden gates', '#f0b93a', LEGENDS.goldenGates, {tier: 'legendary'}),
+    frostStag: look('Frost stag', '#abcada', LEGENDS.frostStag, {tier: 'epic'}),
 };
 
 // The kings there are to choose from. (The golden one is a prop, see sprites.js.
@@ -445,4 +482,5 @@ export const COURTS = Object.fromEntries(KINGS.map(king =>
 // The ravens of each king (see ravens.js). The golden king has the plain one.
 export const BIRD_OF = {
     shadowKing: SHADOW_BIRD, boneKing: BONE_BIRD, ravenKing: RAVEN_BIRD, fallenKing: FALLEN_BIRD,
+    fireKing: FIRE_BIRD, iceKing: ICE_BIRD, moonKing: MOON_BIRD,
 };

@@ -6,7 +6,8 @@
  * Four pages:
  *   Sounds       on or off, which sound for "finished", which for "needs
  *                you" and which for a mascot that bursts, and how loud
- *   Looks        your coins and the chests they open, the looks that can be
+ *   Looks        your coins and the chests they open, what each tier can
+ *                do, the looks that can be
  *                in one (in colour: you have it) and the free ones, as tiles
  *                side by side, and the folders that keep a look of their own
  *   Animations   how a mascot turns up (tiles to choose from, each shows
@@ -31,7 +32,7 @@ import {DOT, PORTAL, drawDot, drawEmerging, drawPortal} from './effects.js';
 import {WEATHER} from './weather.js';
 import {FILM, drawChest, drawFilm, makeFilm} from './chestfilm.js';
 import {
-    CHEST, IN_CHESTS, TIERS, buyLook, countsKills, isComplete, killsOf, openChest, tierOf,
+    CHEST, IN_CHESTS, SKILLS, TIERS, buyLook, countsKills, isComplete, killsOf, openChest, tierOf, whoCan,
 } from './chests.js';
 import {COURTS, KINGS} from './court.js';
 import {
@@ -42,12 +43,12 @@ import {
     drawCoin, drawSprite, isOwned, landingPose, spriteGrid,
 } from './sprites.js';
 
-const WINDOW_SIZE = [940, 820];         // room for eight looks side by side, and four rows
-const PAGE_WIDTH = 860;                 // how wide a page with tiles may get
+const WINDOW_SIZE = [980, 820];         // room for all legendary looks side by side, and four rows
+const PAGE_WIDTH = 900;                 // how wide a page with tiles may get
 const ZOOM = 2;                         // the pictures are twice as big as in the bar
 const TILE_COLOR = [0.075, 0.075, 0.075];   // like the top bar
 const TILE_PAD = 8;
-const WIDEST = 36;                      // the widest look, in pixels of the bar
+const ROOM = 36;                        // for a look, in pixels of the bar (some are wider)
 const STILL = {frame: 'stand', lift: 0, eyesClosed: false, look: 0, twinkle: false};
 const STEP_MS = 110;                    // the mascots move this often, as in the top bar
 const COIN_ROOM = 40;                   // the room of the coin
@@ -86,6 +87,8 @@ const CSS = `
 .claude-mascots-film { background: #131313; }
 .claude-mascots-choice { padding: 8px 8px 6px; border-radius: 14px; }
 .claude-mascots-choice:checked { box-shadow: inset 0 0 0 2px @accent_bg_color; }
+.claude-mascots-tier { padding: 12px 10px; border-radius: 14px; }
+.claude-mascots-skill { padding: 3px 6px; border-radius: 8px; }
 .claude-mascots-color { padding: 5px; min-width: 0; min-height: 0; border-radius: 99px; }
 .claude-mascots-color:checked { box-shadow: inset 0 0 0 2px @accent_bg_color; }
 `;
@@ -143,7 +146,7 @@ function lookPicture(prop) {
     const design = {prop, accent: null};
     const size = canvasSize(design);
     const area = new Gtk.DrawingArea({
-        content_width: WIDEST * ZOOM + 2 * TILE_PAD,
+        content_width: Math.max(ROOM, size.width) * ZOOM + 2 * TILE_PAD,
         content_height: size.height * ZOOM + 2 * TILE_PAD,
         halign: Gtk.Align.CENTER,
         valign: Gtk.Align.CENTER,
@@ -336,6 +339,72 @@ function chancesBar() {
     const box = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 8});
     box.append(area);
     box.append(words);
+    return box;
+}
+
+// The signs of what a look can do (see SKILLS in chests.js).
+const SIGNS = {
+    look: ['...###...', '..#####..', '..#####..', '.#######.', '#########', '.........', '..#...#..', '..#...#..', '.........'],
+    idle: ['.....####', '.......#.', '......#..', '.....####', '.###.....', '...#.....', '..#......', '.###.....', '.........'],
+    work: ['.####....', '######...', '######...', '.####....', '..###....', '....##...', '.....##..', '......##.', '.......#.'],
+    gear: ['....#....', '.#.###.#.', '..#####..', '.##...##.', '###...###', '.##...##.', '..#####..', '.#.###.#.', '....#....'],
+    effect: ['....#....', '....#....', '...###...', '.#######.', '...###...', '....#....', '.#..#..#.', '.........', '..#...#..'],
+    kill: ['.......##', '......###', '.....###.', '....###..', '#..###...', '.####....', '..##.....', '.#.##....', '#....#...'],
+    place: ['....#....', '..#####..', '#########', '.........', '.##.#.##.', '.##.#.##.', '.##.#.##.', '.........', '#########'],
+    count: ['.........', '#########', '#.......#', '#.#.#.#.#', '#.#.#.#.#', '#.#.#.#.#', '#.......#', '#########', '.........'],
+    change: ['....#....', '...##....', '...###...', '..####.#.', '.#######.', '.###.###.', '.##...##.', '..##.##..', '...###...'],
+};
+function signPicture(skill, colour) {
+    const area = new Gtk.DrawingArea({content_width: 18, content_height: 18, valign: Gtk.Align.CENTER});
+    area.set_draw_func((widget, cr) => {
+        const {red, green, blue} = widget.get_color();
+        cr.setSourceRGB(...colour ?? [red, green, blue]);
+        SIGNS[skill].forEach((row, y) => [...row].forEach((letter, x) => {
+            if (letter === '#')
+                cr.rectangle(x * 2, y * 2, 2, 2);
+        }));
+        cr.fill();
+        cr.$dispose();
+    });
+    return area;
+}
+
+/* What each tier can do: four cards side by side. What a tier has from the
+ * ones below is grey, what is new in it has its colour. If not every look of
+ * the tier can do it, it says how many can (and which: hold the mouse there).
+ */
+function tierLadder() {
+    const box = new Gtk.Box({spacing: 10, homogeneous: true});
+    for (const [tier, {name: tierName, colour}] of Object.entries(TIERS)) {
+        const card = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ['card', 'claude-mascots-tier'],
+        });
+        card.append(new Gtk.Label({
+            label: `<span foreground="${hexOf(colour)}">${tierName}</span>`,
+            use_markup: true, xalign: 0, margin_start: 6, margin_bottom: 4, css_classes: ['heading'],
+        }));
+        for (const [skill, {word, says, from}] of Object.entries(SKILLS)) {
+            const able = whoCan(skill, tier);
+            if (able.length === 0)
+                continue;
+            const isNew = from === tier;
+            const all = able.length === IN_CHESTS[tier].length;
+            const line = new Gtk.Box({
+                spacing: 8, css_classes: ['claude-mascots-skill'],
+                tooltip_text: all ? says : `${says}. So far: ${able.map(name => PROPS[name].name).join(', ')}`,
+            });
+            line.append(signPicture(skill, isNew ? colour : null));
+            line.append(new Gtk.Label({
+                label: isNew ? `<b>${word}</b>` : word, use_markup: true, xalign: 0, hexpand: true,
+            }));
+            if (!all)
+                line.append(new Gtk.Label({label: `${able.length} of ${IN_CHESTS[tier].length}`, css_classes: ['caption', 'dim-label']}));
+            if (!isNew)
+                line.opacity = 0.6;
+            card.append(line);
+        }
+        box.append(card);
+    }
     return box;
 }
 
@@ -798,19 +867,26 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
             dialog.present(window);
         });
 
+        const ladder = new Adw.PreferencesGroup({
+            title: 'What a tier can do',
+            description: 'Every mascot shows what Claude does: calm at rest, busy at work. Each tier adds to that.',
+        });
+        ladder.add(tierLadder());
+        page.add(ladder);
+
         // The looks that can be in one, by tier: in colour if you have it.
         const inChests = new Adw.PreferencesGroup({
             title: 'In the chests',
             description: 'Hold the mouse over a look to see it at work. Grey: you do not have it yet.',
         });
         const tiers = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 14});
-        const lastRow = new Gtk.Box({spacing: 24, homogeneous: true});
         const tiles = [];
         const counts = [];
         for (const [tier, {name: tierName, colour}] of Object.entries(TIERS)) {
             const grid = tileGrid();
-            if (TIERS[tier].once) {
-                grid.max_children_per_line = IN_CHESTS[tier].length;
+            // (Some looks are wider. Each column is as wide as it needs to be.)
+            if (IN_CHESTS[tier].some(look => canvasSize({prop: look}).width > ROOM)) {
+                grid.homogeneous = false;
                 grid.halign = Gtk.Align.START;
             }
             for (const name of IN_CHESTS[tier]) {
@@ -827,13 +903,8 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
             const part = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 6});
             part.append(count);
             part.append(grid);
-            // The two rarest have few, and share a row.
-            if (TIERS[tier].once)
-                lastRow.append(part);
-            else
-                tiers.append(part);
+            tiers.append(part);
         }
-        tiers.append(lastRow);
         inChests.add(tiers);
         page.add(inChests);
 

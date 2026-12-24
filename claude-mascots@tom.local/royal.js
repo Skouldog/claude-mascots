@@ -112,7 +112,7 @@ const LETTER = [
     'wwwSsvv',
 ];
 // A small feather, as it sways: it points to one side, then to the other.
-const FEATHERS = [
+export const FEATHERS = [
     ['..P', '.Pp', 'kp.'],
     ['...', 'PPp', '.kk'],
     ['P..', 'pP.', '.pk'],
@@ -203,7 +203,7 @@ export function makeFlight(from, to, {
 }
 
 // Where the middle of its body is, `s` (0 to 1) of the way there.
-function wayThere({from, to, lost}, s) {
+export function wayThere({from, to, lost}, s) {
     const x = from[0] + (to[0] - from[0]) * (0.35 * smooth(s) + 0.65 * s);
     const high = HIGH + BODY_AT[1];
     const start = from[1] - 4;

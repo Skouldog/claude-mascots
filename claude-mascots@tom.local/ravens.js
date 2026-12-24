@@ -472,6 +472,77 @@ export const SHADOW_BIRD = {
 };
 
 
+// Of the fire king: it burns. Its tail is a flame, and sparks fall from it.
+const recoloured = (bird, colors) => ({UP: bird.UP, HALF: bird.HALF, DOWN: bird.DOWN, SITS: bird.SITS, CALLS: bird.CALLS, colors: palette(colors)});
+export const FIRE_BIRD = {
+    ...recoloured(FALLEN_BIRD, {P: '#ffbf3a', p: '#ee5a1c', k: '#a02a16', K: '#5a1a14', e: '#fff9d2', B: '#d8c9b8', b: '#85695c'}),
+    beats: 12, letter: [hex('#ffdf9a'), hex('#8a3a18')],
+    feathers: {at: [0.15, 0.4, 0.65], colors: 'Pp'},
+    sits(dot, bird, x, y, calls, t, age, base) {
+        plainSits(dot, bird, x, y, calls, t, age, base);
+        // Small flames on its back and its tail.
+        for (let i = 0; i < 4; i++) {
+            const rises = (t / (0.7 + noise(i, 5, 2) * 0.4) + noise(i, 5)) % 1;
+            dot(hex(rises < 0.35 ? '#ffe06a' : rises < 0.7 ? '#ff8f26' : '#b92f17'),
+                x + 1 + i * 1.8 + Math.sin(rises * 5 + i) * 0.8, y + 5 - i * 0.7 - rises * 6, 1, 1, 1 - rises * 0.7);
+        }
+    },
+    flies(dot, bird, x, y, t, way, s, home, base) {
+        for (let i = 0; i < 16; i++) {
+            const back = 3 + i * 1.3;
+            dot(hex(['#ffe06a', '#ffbf3a', '#ff8f26', '#ee5a1c', '#b92f17'][Math.min(4, Math.floor(i / 3))]),
+                x - way * back, y + 1 + Math.sin(t * 14 - i * 0.7) * (0.6 + i * 0.13), i < 9 ? 2 : 1, i < 6 ? 2 : 1, 1 - i / 18);
+        }
+        plainFlies(dot, bird, x, y, t, way, s, home, base);
+    },
+};
+
+// Of the ice king: cut from clear ice. It glints, and frost falls behind it.
+export const ICE_BIRD = {
+    ...recoloured(RAVEN_BIRD, {L: '#e4f7ff', l: '#8fcbe6', p: '#4b93c2', k: '#285f8f', e: '#0f2c4a', E: '#ffffff', B: '#d6f3fc', b: '#5aa0cb'}),
+    beats: 9, letter: [hex('#d6f3fc'), hex('#5aa0cb')],
+    sits(dot, bird, x, y, calls, t, age, base) {
+        plainSits(dot, bird, x, y, calls, t, age, base);
+        const s = t % 2.8;                  // a light runs over it
+        if (s < 0.6)
+            dot([1, 1, 1], x + 2 + s * 14, y + 8 - s * 10, 1, 2, 0.9);
+    },
+    flies(dot, bird, x, y, t, way, s, home, base) {
+        plainFlies(dot, bird, x, y, t, way, s, home, base);
+        for (let i = 0; i < 8; i++) {
+            const age = (t * 1.6 + i / 8) % 1;
+            dot(i % 3 ? hex('#b8e6f7') : [1, 1, 1], x - way * (5 + age * 20 + noise(i, 2) * 3),
+                y + (noise(i, 1) - 0.5) * 5 + age * 7, 1, 1, 1 - age);
+        }
+    },
+};
+
+// Of the moon king: one half of it is lit, as he is. Stars stay where it was.
+const MOONLIT = {S: '#eef0ff', s: '#a9adc4', d: '#4c5178', D: '#23263f'};
+export const MOON_BIRD = {
+    ...recoloured(SHADOW_BIRD, {H: MOONLIT.S, h: MOONLIT.s, d: MOONLIT.d, D: MOONLIT.D, e: '#fff1b8', B: '#c9cdee'}),
+    beats: 9, letter: [hex('#eef0ff'), hex('#7d83ad')],
+    sits(dot, bird, x, y, calls, t, age, base) {
+        plainSits(dot, bird, x, y, calls, t, age, base);
+        const s = t % 3.6;                  // a star lights up over it
+        if (s < 0.9) {
+            dot([1, 1, 0.9], x + 5, y + 1, 1, 1, Math.sin(s / 0.9 * Math.PI));
+            if (s > 0.25 && s < 0.65) {
+                for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
+                    dot([1, 1, 0.9], x + 5 + dx, y + 1 + dy, 1, 1, 0.5);
+            }
+        }
+    },
+    flies(dot, bird, x, y, t, way, s, home, base) {
+        for (let i = 0; i < 7; i++) {
+            const k = Math.floor(t * 7) - i;
+            const age = (t * 7 % 1 + i) / 7;
+            dot(i % 2 ? hex('#fff1b8') : hex('#c9cdee'), x - way * (4 + age * 30), y + (noise(k, 3) - 0.5) * 9, 1, 1, 1 - age);
+        }
+        plainFlies(dot, bird, x, y, t, way, s, home, base);
+    },
+};
+
 // Paint a raven of this kind, on an arm or in the air.
 export const birdSits = (dot, bird, ...rest) => (bird.sits ?? plainSits)(dot, bird, ...rest);
 export const birdFlies = (dot, bird, ...rest) => (bird.flies ?? plainFlies)(dot, bird, ...rest);

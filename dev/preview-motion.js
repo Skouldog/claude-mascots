@@ -17,18 +17,22 @@ import Cairo from 'cairo';
 import GLib from 'gi://GLib';
 import System from 'system';
 
+import {IN_CHESTS} from '../claude-mascots@tom.local/chests.js';
+import {COURTS, KINGS} from '../claude-mascots@tom.local/court.js';
 import {
     BURST, FALL, drawBurst, drawFall, makeBurst, makeFall,
 } from '../claude-mascots@tom.local/effects.js';
+import {LEGENDS} from '../claude-mascots@tom.local/legends.js';
 import {SHOT_HITS, drawShot, makeShot, shotStart} from '../claude-mascots@tom.local/extras.js';
 import {drawBolt, drawDust, makeBolt, makeDust} from '../claude-mascots@tom.local/fate.js';
 import {
     RELICS, drawRelic, isFar, makeRelic, relicFrame, relicSize,
 } from '../claude-mascots@tom.local/graves.js';
-import {HEIGHT, PLACES, drawLife, drawPlace, placeWidth} from '../claude-mascots@tom.local/places.js';
+import {OWN_PLACES} from '../claude-mascots@tom.local/ownplaces.js';
+import {HEIGHT, PLACES, cutOf, drawLife, drawPlace, homeOf, paceOf} from '../claude-mascots@tom.local/places.js';
 import {
     BODY, CHAT_COLORS, MASCOT_COLORS, PROPS, addBlood, bodyLeft, canvasSize, drawSprite,
-    landingPose, spriteGrid,
+    isOwned, landingPose, spriteGrid,
 } from '../claude-mascots@tom.local/sprites.js';
 import {WEATHER, makeWeather, paintPiece, weatherFor} from '../claude-mascots@tom.local/weather.js';
 
@@ -336,7 +340,7 @@ function shotScene({name, title, note = '', prop, distance = 260, accent = null,
     const shot = makeShot(prop,
         [xs[0] + (way > 0 ? startX : BODY.width - startX), top + startY],
         [xs[1] + SHOT_HITS[0], top + SHOT_HITS[1]], accent);
-    const burst = makeBurst({frame: 'armsUp', lift: 0}, MASCOT_COLORS, !shot.squeezed);
+    const burst = makeBurst({frame: 'armsUp', lift: 0}, MASCOT_COLORS, !shot.squeezed, shot.leaves);
     // The one that shoots gets blood on it when it hits, from however far.
     const bloody = {prop, accent};
     const chance = Math.random;
@@ -352,7 +356,8 @@ function shotScene({name, title, note = '', prop, distance = 260, accent = null,
         draw(cr, t) {
             const aiming = t < shot.lowers;
             const away = Boolean(shot.gone) && t >= shot.gone[0] && t < shot.gone[1];
-            drawMascot(cr, xs[0], aiming ? {frame: 'armsUp', lift: 2, look: 1} : {frame: 'stand', lift: 0},
+            const time = Math.floor(t * TICKS);
+            drawMascot(cr, xs[0], aiming ? {frame: 'armsUp', lift: 2, look: 1, time, spin: time, kills: true} : {frame: 'stand', lift: 0, time, spin: time},
                 {...(t >= shot.hits ? bloody : {prop, accent}), away}, aiming && way < 0);
             const other = {prop: 'crown', accent: null};
             const scared = {frame: 'armsUp', lift: 0, look: -way};
@@ -428,6 +433,95 @@ function lookScene({name, title, note = '', prop, accents = [null]}) {
                 does.forEach((pose, i) => drawMascot(cr, 6 + left + wide * (a * does.length + i),
                     pose(n), {prop, accent}, i === does.length - 1));
             });
+        },
+    };
+}
+
+// What a mascot can do, n ticks after the scene began: each comes round again
+// after ROUND ticks.
+const ROUND = 96;
+const HOP = [0, 1, 3, 4, 4, 3, 1, 0, 0, 0, 0, 0];
+const STATES = {
+    rests: n => ({...poseAt(n, false), held: false, freed: 99}),
+    works: n => ({...poseAt(n, true), held: true, freed: 0}),
+    // It hops until you come.
+    calls: n => ({...poseAt(n, false), frame: HOP[n % 12] ? 'armsUp' : 'stand', lift: HOP[n % 12],
+        calls: true, held: true, freed: 0}),
+    // It works for a while, and then it is done: one hop, and what held it lets go.
+    done: n => (n < 24 ? {...poseAt(n, true), held: true, freed: 0}
+        : {...poseAt(n, false), lift: HOP[n - 24] ?? 0, held: false, freed: n - 24}),
+    lies: n => ({...poseAt(n, false), frame: 'loaf', held: false, freed: 99}),
+    walks: n => ({...poseAt(n, false), frame: n % 2 ? 'walkB' : 'walkA', lift: n % 2, look: 1, held: false, freed: 99}),
+};
+
+/* One look in every state, side by side, each in a field of the same width:
+ * rests, works, needs you, done, lies, walks, and at work in a chat that is
+ * blue.
+ */
+function statesScene(prop) {
+    const wide = canvasSize({prop}).width + 4;
+    const all = [...Object.keys(STATES).map(what => [what, null]), ['works', CHAT_COLORS.blue]];
+    return {
+        name: `states-${prop}`, title: PROPS[prop].name,
+        note: 'It rests, works, needs you, is done, lies, walks, and works in a chat that is blue.',
+        width: wide * all.length, height: BAR_HEIGHT, seconds: ROUND / TICKS, fps: TICKS, wide,
+        draw(cr, t) {
+            const n = Math.floor(t * TICKS + 0.01);
+            all.forEach(([what, accent], i) => {
+                cr.save();
+                cr.rectangle(i * wide, 0, wide, BAR_HEIGHT);
+                cr.clip();
+                drawMascot(cr, i * wide + 2 + bodyLeft({prop}), STATES[what](n), {prop, accent});
+                cr.restore();
+            });
+        },
+    };
+}
+
+/* The top bar on an ordinary day. At the left they work, at the right one
+ * needs you and one is done (see STATES).
+ *   left, right   [[look, what it does, true: a raven sits on it], ...]
+ *   lord          the king they work for
+ */
+function dayScene({name, title, note = '', left, right = [], lord = null}) {
+    const length = 860;
+    const places = [];
+    const put = (list, from, way) => {
+        let x = from;
+        for (const [prop, what, raven] of list) {
+            const design = {prop, accent: null, ...(raven ? {raven: 'here', lord} : {})};
+            const wide = canvasSize(design).width;
+            places.push([way > 0 ? x : x - wide, what, design]);
+            x += way * (wide + 4);
+        }
+    };
+    put(left, 74, 1);
+    put(right, length - 110, -1);
+    return {
+        name, title, note,
+        width: length, height: BAR_HEIGHT, seconds: ROUND / TICKS, fps: TICKS,
+        draw(cr, t) {
+            const n = Math.floor(t * TICKS + 0.01);
+            cr.save();
+            cr.setAntialias(Cairo.Antialias.DEFAULT);
+            cr.setSourceRGB(0.95, 0.95, 0.95);
+            cr.setLineWidth(7);
+            cr.setLineCap(Cairo.LineCap.ROUND);
+            cr.moveTo(18, 16);
+            cr.lineTo(38, 16);
+            cr.stroke();
+            cr.selectFontFace('Sans', Cairo.FontSlant.NORMAL, Cairo.FontWeight.NORMAL);
+            cr.setFontSize(13);
+            cr.moveTo(length / 2 - 45, 21);
+            cr.showText('Dec 24  13:57');
+            for (const x of [length - 84, length - 56, length - 28]) {
+                cr.arc(x, 16, 5, 0, 2 * Math.PI);
+                cr.fill();
+            }
+            cr.restore();
+            places.forEach(([x, what, design], i) =>
+                // (Not all of them in step.)
+                drawMascot(cr, x + bodyLeft(design), STATES[what]((n + i * 12) % ROUND), design));
         },
     };
 }
@@ -553,9 +647,18 @@ function galleryScene({name, title, note = '', kinds}) {
 // Lightning as the top bar makes it: bright, dark for a moment, bright again.
 const flashAt = (t, at) => (t >= at && t < at + 0.1) || (t >= at + 0.2 && t < at + 0.3) ? 1 : 0;
 
-const free = Object.keys(PROPS).filter(name => !PROPS[name].price && !PROPS[name].royal);
-const paid = Object.keys(PROPS).filter(name => PROPS[name].price);
+const free = Object.keys(PROPS).filter(name => isOwned(name) && !PROPS[name].royal);
+const paid = Object.values(IN_CHESTS).flat();
+// The kills of the halo and of the looks with a scenery: as they are, from close by, and right
+// across the bar in the colour of a chat.
+const kills = ['halo', ...Object.keys(LEGENDS)].flatMap(prop => [
+    shotScene({name: `kill-${prop}`, title: `New: the kill of the ${PROPS[prop].name.toLowerCase()}`, prop}),
+    shotScene({name: `kill-${prop}-near`, title: `${PROPS[prop].name}, with little room`, prop, distance: 74}),
+    shotScene({name: `kill-${prop}-far`, title: `${PROPS[prop].name}, right across the bar, from the right`, prop,
+        distance: 900, accent: CHAT_COLORS.pink, way: -1}),
+]);
 const scenes = [
+    ...kills,
     shotScene({name: 'shot-crush', title: 'New: the bones of the necromancer',
         note: 'Ribs come out of the ground around the other one, snap shut and squeeze ' +
             'it until it bursts. The necromancer gets blood on it when it does, like ' +
@@ -567,7 +670,7 @@ const scenes = [
         note: free.map(name => PROPS[name].name).join(', ') +
             '. They stand for 8 seconds, then their Claudes work.', looks: free}),
     looksScene({name: 'looks-coins', title: 'Looks: the ones for coins',
-        note: paid.map(name => `${PROPS[name].name} (${PROPS[name].price})`).join(', '),
+        note: paid.map(name => PROPS[name].name).join(', '),
         looks: paid}),
     looksScene({name: 'looks-new', title: 'New: samurai, necromancer, demon (and the fallen angel)',
         note: 'They stand for 8 seconds, then their Claudes work.',
@@ -721,26 +824,56 @@ const scenes = [
     shotScene({name: 'shot-orb', title: 'Magic orb', prop: 'orb'}),
 ];
 
+// Every look with a costume in all it does, and the kings with their people.
+for (const prop of Object.keys(PROPS).filter(name => PROPS[name].costume))
+    scenes.push(statesScene(prop));
+for (const king of KINGS) {
+    const people = COURTS[king].length ? COURTS[king] : ['sword', 'staff', 'bow'];
+    const [a, b = a, c = a] = people;
+    scenes.push(dayScene({
+        name: `day-${king}`, title: `${PROPS[king].name}, with those who work for him`, lord: king,
+        note: 'He and three of them work. At the right one needs you, and one is done.',
+        left: [[king, 'works'], [a, 'works', true], [b, 'works', true], [c, 'works', true]],
+        right: [[a, 'calls', true], [people.at(-1), 'done']],
+    }));
+}
+scenes.push(dayScene({
+    name: 'day-looks', title: 'The looks with a scenery',
+    note: 'At the left they work, at the right one needs you and two rest.',
+    left: [['windRose', 'works'], ['stoneWreath', 'works'], ['frostStag', 'works']],
+    right: [['goldenGates', 'rests'], ['sunWheel', 'rests'], ['windRose', 'calls']],
+}));
+
 // ---- the places in the title bar ----------------------------------------------
 
 // All five ages of a place side by side, from new to nearly all used up.
-function placeScene(name, prop, colour) {
-    const design = {prop, accent: CHAT_COLORS[colour]};
-    const each = placeWidth(name, design) + 14;
+// `room`: how wide it may be, `light`: in a light title bar.
+function placeScene(place, prop, colour, {room, light = false, kind = ''} = {}) {
+    const design = {prop, accent: CHAT_COLORS[colour] ?? null, place};
+    const name = homeOf(design);
+    const cut = cutOf(name, design, room);
+    const each = cut.width + 14;
     return {
-        name: `place-${name}`, title: `Title bar: ${PLACES[name].name}`,
+        name: `place-${name}${kind && `-${kind}`}`,
+        title: `Title bar: ${(PLACES[name] ?? OWN_PLACES[name]).name}${kind && `, ${kind}`}`,
         note: 'Used up: 0 to 25 %, to 50 %, to 75 %, to 90 %, and more.',
-        width: each * 5, height: HEIGHT + 6, seconds: 14, fps: TICKS, back: [0.18, 0.18, 0.20],
+        width: each * 5, height: HEIGHT + 6, seconds: 14, fps: TICKS, back: light ? [0.94, 0.94, 0.94] : [0.18, 0.18, 0.20],
         draw(cr, t) {
             const tick = Math.round(t * TICKS);
             const pose = {frame: Math.floor(tick / 4) % 2 ? 'workB' : 'workA', lift: 0,
                 eyesClosed: tick % 47 < 2, look: 0, twinkle: false, time: tick, spin: tick * 2.4,
                 busy: true};
+            // (All at work, but Icarus rests in the second half.)
+            const works = t < 7;
+            const way = Math.min(tick, Math.round(7 * TICKS));
             for (let age = 0; age < 5; age++) {
+                const used = [8, 37, 62, 82, 97][age];
+                const cut = cutOf(name, design, room, used);
+                const now = {used, time: tick, speed: Number(works), way};
                 cr.save();
                 cr.translate(7 + age * each, 3);
-                drawPlace(cr, 1, name, age, design.accent);
-                drawLife(cr, 1, name, age, design.accent, Math.floor(tick / 2), pose, design);
+                drawPlace(cr, 1, name, age, design.accent, {cut, light, used});
+                drawLife(cr, 1, name, age, design.accent, Math.floor(tick / 2) * paceOf(name, true), pose, design, cut, now);
                 cr.restore();
             }
         },
@@ -748,6 +881,11 @@ function placeScene(name, prop, colour) {
 }
 scenes.push(placeScene('castle', 'crown', 'red'), placeScene('tree', 'wizardHat', 'purple'),
     placeScene('camp', 'sword', 'cyan'));
+// Those of the legendary looks: as they are, in a narrow window, and in a light one.
+for (const prop of Object.keys(OWN_PLACES)) {
+    scenes.push(placeScene('camp', prop), placeScene('camp', prop, null, {room: 70, kind: 'narrow'}),
+        placeScene('camp', prop, null, {light: true, kind: 'light'}));
+}
 
 // ---- every scene into a file, and the page -----------------------------------
 
@@ -781,6 +919,10 @@ for (const scene of scenes) {
     sheet.writeToPNG(GLib.build_filenamev([folder, `${scene.name}.png`]));
     print(`${scene.name}: ${count} pictures of ${w} x ${h}`);
 }
+
+// (For pages of your own: what there is, and how it is laid out.)
+GLib.file_set_contents(GLib.build_filenamev([folder, 'scenes.json']), JSON.stringify(shown.map(
+    ({name, title, w, h, count, rows, fps, wide}) => ({name, title, w, h, count, rows, fps, wide: wide && wide * SCALE}))));
 
 const page = `<!DOCTYPE html>
 <html lang="en">
