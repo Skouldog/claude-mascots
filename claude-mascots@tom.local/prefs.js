@@ -1103,8 +1103,8 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
         const group = new Adw.PreferencesGroup({title: 'Top bar'});
         group.add(switchRow(settings, 'per-chat', 'One mascot per chat',
             'Good for the Claude app. Off: one per window'));
-        group.add(switchRow(settings, 'king', 'King and raven',
-            'A chat with others or agents at work wears a crown; ravens sit on those still working'));
+        group.add(switchRow(settings, 'king', 'King and helpers',
+            'A chat with others or agents at work wears a crown, and each of them has a mascot of its own'));
         const names = switchRow(settings, 'agent-names', 'Names next to agents',
             'One word of the job, so you see who is who');
         settings.bind('king', names, 'visible', Gio.SettingsBindFlags.GET);
@@ -1229,8 +1229,8 @@ export default class ClaudeMascotsPreferences extends ExtensionPreferences {
     _kingsGroup(settings, window) {
         const group = new Adw.PreferencesGroup({
             title: 'The king',
-            description: 'What a chat wears while it has agents at work. His raven and all ' +
-                'who work for him go with it. To change one king only, right-click him.',
+            description: 'What a chat wears while it has agents at work. All who work for him, ' +
+                'and his place in the title bar, go with it. To change one king only, right-click him.',
         });
         const grid = tileGrid();
         const buttons = new Map();

@@ -25,10 +25,11 @@
  *     background, inside the chat itself. They also have a short name next
  *     to them (helpers.js). One that is finished waits in the corner until
  *     you click on it, or until it gets a new job.
- *   - The shadow king has a way of his own with his people (flow.js): one of
- *     his ravens turns into each of them, vines hold them while they work, and
- *     crush them when they are finished. Their ravens wait for you then, on a
- *     branch in the corner (shadowstage.js).
+ *   - Each king has a way of his own with his people (ways.js, flow.js): they
+ *     are only there while they work. One of the shadow king's ravens turns
+ *     into each of them, vines hold them, and crush them when they are
+ *     finished. Their ravens wait for you then, on a branch in the corner
+ *     (shadowstage.js). Another king hurls a ball of fire, and so on.
  *   - If Claude says that it only waits for its agents, it is not your turn:
  *     then its mascot sits in the middle of the bar and watches them. If it
  *     says that it is your turn, it hops in the corner until you click on it
@@ -115,7 +116,6 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {FIFTH, fifthParts, fifthPose} from './angel.js';
-import {BRANCH} from './branch.js';
 import {
     BURST, DOT, FALL, PORTAL, drawBurst, drawDot, drawEmerging, drawFall, drawPortal, makeBurst,
     makeFall,
@@ -129,6 +129,7 @@ import {forgetFilms} from './films.js';
 import {Flow} from './flow.js';
 import {howLong, shortName} from './helpers.js';
 import {LEVELS, levelOf} from './levels.js';
+import {within} from './painter.js';
 import {PLACES} from './places.js';
 import {PLAQUE, drawPlaque, plaqueWidth} from './chestfilm.js';
 import {countKill, killsOf} from './chests.js';
@@ -148,6 +149,7 @@ import {isTint, tintWindow} from './tint.js';
 import {ROOMY_WINDOWS, TitleBar} from './titlebar.js';
 import {seeCall, settleTurns} from './turn.js';
 import {readUsage, usageNow} from './usage.js';
+import {WAYS} from './ways.js';
 import {FOG_EVERY, STEP, WEATHER, makeWeather, paintPiece, weatherFor} from './weather.js';
 
 const STATUS_DIR = 'claude-mascots';
@@ -214,15 +216,12 @@ const TAG_AFTER = 5;            // and after the name
 const TAG_LEAST = 30;           // with less room than this there is no name
 const TAG_MARKS = {done: '✓ ', waiting: '! '};
 
-// The people of the shadow king (see flow.js). When the others move up, the
-// vines drag them along: at least this fast (pixels per second), and never
-// for longer than this.
+// The people of a king who has a way of his own (see flow.js). When the others
+// move up, what holds them drags them along: at least this fast (pixels per
+// second), and never for longer than this.
 const DRAG_SPEED = 120;
 const DRAG_SECONDS = 0.45;
 const PICTURE_HEIGHT = canvasSize({}).height;
-const BRANCH_ROOM = 24;         // the branch is so much longer than the ravens on
-                                // it are wide,
-const BRANCH_FULL = 130;        // and this long with many of them
 
 // A sound is only played for something that has just happened.
 const SOUND_MAX_AGE_MS = 5000;
@@ -283,9 +282,10 @@ const windowIds = new Map();
 // not known). Kept outside as well.
 const lastWindow = {background: 0, any: 0, front: 0};
 
-// The chats that worked for the shadow king, are finished, and whose raven you
-// have sent home. (They go on, so nothing else says that. For helper agents it
-// is their note that is thrown away.) Kept outside as well.
+// The chats that worked for a king with a way of his own (see ways.js), are
+// finished, and whose raven you have sent home. (They go on, so nothing else
+// says that. For helper agents it is their note that is thrown away.) Kept
+// outside as well.
 const sentHome = new Set();
 
 // Which look belongs to which mascot (mascot key -> {prop, accent, place};
@@ -344,7 +344,7 @@ function bootTime() {
     return 0;
 }
 
-// One clock for everything that the shadow king does, in seconds.
+// One clock for everything that the kings do with their people, in seconds.
 const clock = () => GLib.get_monotonic_time() / 1e6;
 
 // A mascot that stands still, for the pictures in the menu.
@@ -555,10 +555,10 @@ class Mascot extends St.Button {
                                 // while it sits on this one
         this.lordKey = null;    // the key of that king
         this.settled = false;   // true once it was seen whether it has one
-        this.man = null;        // one of the people of the shadow king: what
-                                // becomes of him (see flow.js),
-        this.gore = 0;          // how many his vines have killed (0 to 5),
-        this.dragged = 0;       // how fast they drag him along right now, and
+        this.man = null;        // one of the people of a king who has a way of
+                                // his own: what becomes of him (see flow.js),
+        this.gore = 0;          // how many of them have died (0 to 5),
+        this.dragged = 0;       // how fast he is dragged along right now, and
         this.crosses = false;   // whether he has to walk to another place
         this.spot = null;       // where it stands at the left, from there on
         this.blaze = null;      // {from, finish} while its halo breaks
@@ -851,8 +851,8 @@ class Mascot extends St.Button {
         } else if (this.blaze) {
             Object.assign(pose, fifthPose((tick - this.blaze.from) * TICK_MS / 1000));
         } else if (this.man && (this.man.state !== 'held' || this.status === 'watching')) {
-            // The vines are just growing, or his own agents work for him: he
-            // hangs there.
+            // He is not held yet, or his own agents work for him: he hangs
+            // there.
         } else if (this.status === 'watching') {
             // It sits there and looks over to those that work. Whatever comes
             // and goes, it stays calm: there is nothing for you to do.
@@ -865,6 +865,7 @@ class Mascot extends St.Button {
             pose.lift = HOP_ONCE[Math.max(0, tick - this._gotAt)];
         } else if (this.status === 'working') {
             pose.frame = Math.floor(n / 4) % 2 ? 'workB' : 'workA';
+            pose.typed = n;
             // Magic in progress: a staff sparkles.
             pose.twinkle = this._twinkles && Math.floor(n / 3) % 2 === 1;
         } else if (this.status === 'waiting') {
@@ -930,7 +931,11 @@ class Mascot extends St.Button {
             `${pose.grown}/${pose.bound}/${pose.gore}/${pose.drag}`;
         if (key !== this._poseKey) {
             this._pose = pose;
-            this._poseKey = key;
+            // (While a window covers the bar nobody can see it: it is painted
+            // anew as soon as the bar is back.)
+            this._poseKey = this.mapped ? key : '';
+            if (!this.mapped)
+                return;
             this._canvas.queue_repaint();
             // Its chain hangs on its leg, and moves with it.
             this.trail?.queue_repaint();
@@ -1041,9 +1046,10 @@ export default class ClaudeMascotsExtension extends Extension {
         this._lastRaven = 0;            // the tick the last one left
         this._usage = null;             // how much of your limits is used
         this._drag = null;              // {mascot, picture, ...} while you drag one
-        this._flow = null;              // what becomes of the shadow king's people,
+        this._flow = null;              // what becomes of the people of a king,
         this._shadows = null;           // and what is seen of that
-        this._remeasure = false;        // a name has another width than before
+        this._remeasure = false;        // a name may have another width than before
+        this._clockX = null;            // where the clock is in the bar
         this._bar = '';                 // where the bar is, and how wide
         this._tooEarly = false;         // nobody could be put in his place yet
         this._cornerEnd = undefined;    // the right end of the corner
@@ -1197,7 +1203,7 @@ export default class ClaudeMascotsExtension extends Extension {
             repeat_count: -1,
         });
         this._walkLoop.connect('new-frame', () => this._walkStep());
-        // The same for what the shadow king does.
+        // The same for what the kings do with their people.
         this._flowLoop = new Clutter.Timeline({
             actor: this._layer,
             duration: 1000,
@@ -1210,6 +1216,7 @@ export default class ClaudeMascotsExtension extends Extension {
         this._connect(this._layer, 'notify::mapped', () => {
             if (this._layer.mapped) {
                 this._wakeFlow();
+                this._remeasure = true;
                 this._queueLayout();
             } else {
                 this._flowLoop.stop();
@@ -1465,8 +1472,9 @@ export default class ClaudeMascotsExtension extends Extension {
             session = {id, key: null, lastStamp: 0};
             this._sessions.set(id, session);
             // (When you last wrote to it is not known. For a background
-            // chat it stays like that until you do.)
-            session.usedAt = note.kind === 'bg' ? 0 : Number(note.ts) || 0;
+            // chat it stays like that until you do, and nobody ever writes to
+            // a helper agent.)
+            session.usedAt = note.kind === 'bg' || note.agent ? 0 : Number(note.ts) || 0;
         }
 
         session.status = note.status;
@@ -1586,12 +1594,12 @@ export default class ClaudeMascotsExtension extends Extension {
     }
 
     // The short name next to every helper, so you see at once who that is. (And
-    // next to every raven on the branch, if they are not too many.)
+    // next to every raven in the corner, if they are not too many.)
     _updateTags() {
         const shown = this._settings?.get_boolean('agent-names') ?? false;
         let changed = false;
         for (const [raven, perch] of this._shadows.perches) {
-            const names = shown && !ShadowStage.crowded(this._flow.branch) && this._flow.branch.includes(raven);
+            const names = shown && !ShadowStage.crowded(this._flow.branch, raven) && this._flow.branch.includes(raven);
             const [session] = perch.sessions;
             const text = names && session ? `${TAG_MARKS.done}${this._shortName(session)}`.trim() : '';
             if (this._setTag(perch, text, 'done'))
@@ -1631,8 +1639,7 @@ export default class ClaudeMascotsExtension extends Extension {
                 style_class: 'claude-mascot-tag', reactive: true, track_hover: true,
             });
             label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-            // (One of the people of the shadow king has his name before he is
-            // there himself.)
+            // (One who still arises has his name before he is there himself.)
             const answers = () => mascot.reactive || Boolean(mascot.man);
             label.connect('button-press-event', (_label, event) => {
                 if (!answers())
@@ -1712,19 +1719,20 @@ export default class ClaudeMascotsExtension extends Extension {
         return KINGS.includes(look) ? look : KINGS[0];
     }
 
-    // The shadow king this chat or agent works for, as flow.js knows him:
-    // {key: that of his mascot, slain: how many of his people have died,
-    // colour}. Null if it works for nobody, or for another king.
-    // `keys`: which mascot each chat belongs to.
+    // The king this chat or agent works for, as flow.js knows him: {key: that
+    // of his mascot, look: which king he is, slain: how many of his people have
+    // died, colour}. Null if it works for nobody, or for a king who has no way
+    // of his own (see ways.js). `keys`: which mascot each chat belongs to.
     _shadowOf(session, keys) {
         const chief = this._isSubject(session) ? this._lordOf(session) : null;
         const king = chief && (this._mascots.get(keys.get(chief)) ?? this._mascots.get(chief.key));
-        if (!king || !PROPS[this._kingLook(king)].vines)
+        const look = king && this._kingLook(king);
+        if (!WAYS[look])
             return null;
         // (It is kept with his look: so it is still known after the lock screen,
         // and gone when his chat ends.)
         king.design.shadow ??= {slain: 0};
-        return Object.assign(king.design.shadow, {key: king.key, colour: king.design.accent});
+        return Object.assign(king.design.shadow, {key: king.key, look, colour: king.design.accent});
     }
 
     // The king whose people a mascot belongs to, or null.
@@ -1817,7 +1825,7 @@ export default class ClaudeMascotsExtension extends Extension {
         const there = mascot => mascot.absX !== null && !mascot.absent &&
             !mascot.waits && !mascot.walking;
         for (const mascot of this._mascots.values()) {
-            // (The shadow king has a way of his own: see _makeStage.)
+            // (Those have a way of their own: see _makeStage.)
             if (mascot.waits || mascot.man)
                 continue;
             const king = this._kingOf(mascot);
@@ -1936,16 +1944,17 @@ export default class ClaudeMascotsExtension extends Extension {
         effect.play();
     }
 
-    // ---- the people of the shadow king ------------------------------------
+    // ---- the people of a king who has a way of his own ----------------------
 
-    /* Every other king has his people around him, at work or at rest. The
-     * shadow king has them only while they work. flow.js knows what happens to
-     * them, and when; here is what that means for the mascots.
+    /* A king without one has his people around him, at work or at rest. The
+     * others have them only while they work. flow.js knows what happens to them,
+     * and when; here is what that means for the mascots.
      *
      * A `man` in there is the mascot of an agent (or of a chat that he started)
      * for as long as that works. When it is finished, its mascot is taken off
-     * the list like that of a window that was closed. What stays is its raven,
-     * on the branch, with a Perch to click on.
+     * the list like that of a window that was closed. What stays is its sign (a
+     * raven, if he works for the shadow king, and so it is called here), in the
+     * corner, with a Perch to click on.
      */
     _makeStage() {
         const px = this._scale;
@@ -1963,6 +1972,7 @@ export default class ClaudeMascotsExtension extends Extension {
                 return king ? this._perch(king, true) : null;
             },
             spot: ({body}) => (body.absX === null ? null : this._spotOf(body)),
+            room: ({body}) => this._roomAround(body),
             seat: raven => this._shadows.seat(raven),
             sends: (lord, way) => kingOf(lord)?.sends(this._tick, way),
             greets: ({lord}) => kingOf(lord)?.gets(this._tick),
@@ -1999,7 +2009,30 @@ export default class ClaudeMascotsExtension extends Extension {
         return {x: (mascot.absX - (panelX || 0)) / px, top, arm: top + perchOf(mascot.pose, mascot.design)};
     }
 
-    // Who works for a shadow king? Those of them who are finished, or have not
+    // How much room there is to both sides of him: up to halfway to the next one
+    // who is held like him, and never over the clock or what else there is in the
+    // bar (see `room` in flow.js). Null if he has no place yet.
+    _roomAround(mascot) {
+        if (mascot.absX === null || this._cornerEnd === undefined)
+            return null;
+        const px = this._scale;
+        const [panelX] = Main.panel.get_transformed_position();
+        const at = x => (x - (panelX || 0)) / px;
+        const middle = m => at(m.absX) + BODY.width / 2;
+        const x = middle(mascot);
+        const clock = Main.panel._centerBox;
+        const [clockX] = clock.get_transformed_position();
+        const [homeX] = this._homeSlot.get_transformed_position();
+        const [from, to] = clock.width > 0 ? [at(clockX), at(clockX + clock.width)] : [Infinity, Infinity];
+        const [first, last] = [at(homeX), at(this._cornerEnd)];
+        const ends = x < from ? [first, Math.min(from, last)] : [Math.max(first, to), last];
+        const others = this._flow.men.map(man => man.body).filter(m => m !== mascot && m.absX !== null).map(middle);
+        const left = Math.max(ends[0], ...others.filter(one => one <= x).map(one => (one + x) / 2));
+        const right = Math.min(ends[1], ...others.filter(one => one > x).map(one => (one + x) / 2));
+        return {sides: [x - left, right - x], ends};
+    }
+
+    // Who works for such a king? Those of them who are finished, or have not
     // begun yet, have no mascot.
     _findShadows(groups, keys) {
         // (The kings have to be there first.)
@@ -2028,7 +2061,7 @@ export default class ClaudeMascotsExtension extends Extension {
         }
     }
 
-    // Whoever is finished has a raven on the branch, until you send it home.
+    // Whoever is finished has a raven in the corner, until you send it home.
     _settleRavens() {
         const still = !St.Settings.get().enable_animations;
         const waits = id => {
@@ -2048,10 +2081,12 @@ export default class ClaudeMascotsExtension extends Extension {
             if (!waits(id))
                 this._flow.dismiss(id, {quiet: still});
         }
+        // (A king may have put on something else.)
+        this._flow.follow({quiet: still});
     }
 
     // The mascot of an agent that works for him: he arises. If it was there
-    // already (another king was chosen), the vines take it.
+    // already (another king was chosen), it is held from now on.
     _bind(mascot, shadow) {
         const [{id}] = mascot.sessions;
         // (Whatever was on its way to it is there.)
@@ -2063,13 +2098,16 @@ export default class ClaudeMascotsExtension extends Extension {
             mascot.man = this._flow.call(id, shadow, {quiet, body: mascot});
         else
             mascot.man = this._flow.adopt(id, shadow, {quiet, body: mascot, perched: mascot.raven === 'here'});
+        // (The raven on its arm stays there, or flies home.)
+        if (mascot.raven === 'here' && !mascot.man.way.ravens)
+            this._ravenLeaves(mascot);
         mascot.setRaven(null);
         this._showGore();
         if (mascot.place)
             this._assignPlace(mascot);
     }
 
-    // It has another king now, or none: the vines are gone.
+    // It has another king now, or none: nothing holds it any more.
     _unbind(mascot) {
         const {man} = mascot;
         this._flow.drop(man, {
@@ -2088,7 +2126,7 @@ export default class ClaudeMascotsExtension extends Extension {
     }
 
     // The agent of a mascot that _takeOut() took off the list is finished, or
-    // gone. Returns false if he does not die by the vines.
+    // gone. Returns false if he does not die like the others.
     _endMan(mascot) {
         const {man} = mascot;
         const session = this._sessions.get(man.id);
@@ -2114,19 +2152,25 @@ export default class ClaudeMascotsExtension extends Extension {
         return true;
     }
 
-    // The vines crush him.
-    _crush({body}) {
+    // His vines crush him, or whatever his king does.
+    _crush(man) {
+        const {body, lord, way} = man;
         const {x} = this._spotOf(body);
+        const bursts = this._bloodShown();
+        // (The vines begin with the blood that is on them. With the others there
+        // is that of him, too, and that of those who die right now.)
+        const dying = this._flow.men.filter(m => m.lord === lord && m.state === 'dies' && !m.burst).length;
+        const gore = way.ravens ? body.gore : within(lord.slain + dying, 1, BLOOD_FULL);
         body.burst = true;
         body.remove_all_transitions();
         body.opacity = 0;
-        this._shadows.dies({
-            design: {...body.shown, raven: undefined}, pose: body.pose, gore: body.gore, bursts: this._bloodShown(), time: body.pose.time ?? 0,
+        this._shadows.dies(man, {
+            design: {...body.shown, raven: undefined}, pose: body.pose, gore: bursts ? gore : 1, bursts, time: body.pose.time ?? 0,
         }, this._flow.now, Math.round(x));
     }
 
-    // He bursts. With everyone who dies there is more blood: on the vines, and
-    // on those who stand next to him.
+    // He bursts. With everyone who dies there is more blood: on what holds the
+    // others, and on those who stand next to him.
     _spill({lord, body}) {
         if (!this._bloodShown())
             return;
@@ -2149,7 +2193,7 @@ export default class ClaudeMascotsExtension extends Extension {
         }
     }
 
-    // Another raven has a place on the branch, or one has left it.
+    // Another raven has a place in the corner, or one has left it.
     _arrangeBranch() {
         const {branch} = this._flow;
         const {perches} = this._shadows;
@@ -2193,11 +2237,11 @@ export default class ClaudeMascotsExtension extends Extension {
             this._flow.align();
     }
 
-    // How many ravens there are, if they are too many for names.
-    _countRavens() {
-        const {branch} = this._flow;
-        let {count} = this._shadows;
-        if (!ShadowStage.crowded(branch)) {
+    // How many ravens there are in one of their places (see shadowstage.js), if
+    // they are too many for names.
+    _countRavens(place) {
+        let {count} = place;
+        if (place.ravens.length <= place.way.place.row) {
             count?.destroy();
             return null;
         }
@@ -2205,14 +2249,14 @@ export default class ClaudeMascotsExtension extends Extension {
             count = new St.Label({style_class: 'claude-mascot-tag done', reactive: true, track_hover: true});
             count.connect('notify::hover', () => {
                 if (count.hover && !this._menu && !this._drag) {
-                    this._showTip(count, this._flow.branch.map(raven => this._sessions.get(raven.id))
+                    this._showTip(count, place.ravens.map(raven => this._sessions.get(raven.id))
                         .filter(session => session).map(session => this._ravenText(session)).join('\n'));
                 } else {
                     this._hideTip();
                 }
             });
             count.connect('button-press-event', () => {
-                this._openRavenMenu(count);
+                this._openRavenMenu(count, null, place.ravens);
                 return Clutter.EVENT_STOP;
             });
             count.connect('destroy', () => {
@@ -2223,7 +2267,7 @@ export default class ClaudeMascotsExtension extends Extension {
             });
             this._layer.add_child(count);
         }
-        count.text = `${TAG_MARKS.done}${branch.length}`;
+        count.text = `${TAG_MARKS.done}${place.ravens.length}`;
         count.ensure_style();
         count.width = -1;
         count.width = Math.ceil(count.get_preferred_width(-1)[1]);
@@ -2251,6 +2295,7 @@ export default class ClaudeMascotsExtension extends Extension {
             if (man.leaving && man.grown === 0 && !body.walking)
                 this._queueLayout();
         }
+        this._shadows.bloody = this._bloodShown();
         this._shadows.show(this._flow, this._tick, !animate);
         if (!this._flow.busy && !this._shadows.busy)
             this._flowLoop.stop();
@@ -2439,7 +2484,7 @@ export default class ClaudeMascotsExtension extends Extension {
         mascot.usedAt = Math.max(...sessions.map(s => s.usedAt || 0));
         // The longest of its chats is the one that weighs on it.
         mascot.tokens = Math.max(...sessions.map(s => s.tokens));
-        // (It worked for the shadow king until now: it is there without a show.)
+        // (It was one of those people until now: it is there without a show.)
         const freed = isNew && sessions.some(s => s.freed);
         if (freed)
             mascot.quiet = true;
@@ -2497,7 +2542,7 @@ export default class ClaudeMascotsExtension extends Extension {
             this._hideTip();
         if (this._menu?.sourceActor === mascot)
             this._closeMenu();
-        // (One of the people of the shadow king goes on for a while: see _endMan.)
+        // (One who works for a king may go on for a while: see _endMan.)
         mascot.walking &&= Boolean(mascot.man);
         mascot.reactive = false;
         // You hold it right now: it slips out of your hand.
@@ -2555,7 +2600,7 @@ export default class ClaudeMascotsExtension extends Extension {
 
     // A new mascot turns up at its place.
     _spawn(mascot) {
-        // The people of the shadow king arise: see _makeStage.
+        // The people of some kings arise: see _makeStage.
         if (mascot.man?.state === 'called') {
             mascot.setUnseen(true);
             return;
@@ -2741,7 +2786,7 @@ export default class ClaudeMascotsExtension extends Extension {
         let striker = null;
         let nearest = NEIGHBOUR_REACH * this._scale;
         for (const mascot of this._mascots.values()) {
-            // (Whoever is held by vines strikes nobody.)
+            // (Whoever is held by something strikes nobody.)
             if (mascot.absX === null || mascot.walking || mascot.attack || mascot.absent || mascot.man)
                 continue;
             const gap = this._gap(mascot, victim);
@@ -3064,8 +3109,8 @@ export default class ClaudeMascotsExtension extends Extension {
         this._makeRoom();
     }
 
-    // Only the blood goes: whoever died by it has died. (The shadow king and his
-    // people are washed together, and the vines, too: he begins to count anew.)
+    // Only the blood goes: whoever died by it has died. (A king and his people
+    // are washed together, and what holds them, too: he begins to count anew.)
     _wash(mascot) {
         mascot.wash();
         const shadow = mascot.man?.lord ?? mascot.design.shadow;
@@ -3650,7 +3695,7 @@ export default class ClaudeMascotsExtension extends Extension {
 
     // Give a mascot the chain its chat has earned, or take it off.
     _updateTrail(mascot) {
-        // (The people of the shadow king are bound already.)
+        // (Those who are held by a king are bound already.)
         const level = mascot.man ? 0 : this._shackleFor(mascot.tokens);
         if (level === mascot.shackle)
             return;
@@ -3817,8 +3862,8 @@ export default class ClaudeMascotsExtension extends Extension {
 
     // Where a mascot belongs right now.
     _placeFor(mascot) {
-        // (One of the people of the shadow king stays where he is until the
-        // vines hold him. And if he has agents of his own, he does not go away.)
+        // (One who arises stays where he is until he is held. And if he has
+        // agents of his own, he does not go away.)
         if (mascot.man && mascot.man.state !== 'held')
             return mascot.place ?? 'home';
         if (mascot.status === 'watching')
@@ -3846,18 +3891,18 @@ export default class ClaudeMascotsExtension extends Extension {
             const list = this._listOf(place);
             list.splice(this._indexIn(list, mascot, place), 0, mascot);
             mascot.place = place;
-            // (He walks there, as soon as the vines let him go.)
+            // (He walks there, as soon as his vines let him go, if he has some.)
             mascot.crosses = Boolean(mascot.man) && mascot.absX !== null;
             this._updateSlots();
         }
         this._queueLayout();
     }
 
-    // Which one in the list of this place it will be: the last one. But the
-    // shadow king is to the left of his people, and next to the branch in the
-    // corner. And they stand together.
+    // Which one in the list of this place it will be: the last one. But a king
+    // who has a way of his own is to the left of his people, and in the corner
+    // next to those who wait there. And his people stand together.
     _indexIn(list, mascot, place) {
-        const isKing = m => Boolean(PROPS[m.design.prop]?.vines);
+        const isKing = m => Boolean(WAYS[m.design.prop]);
         const shadow = mascot.man?.lord;
         let at = -1;
         if (place === 'corner' && isKing(mascot))
@@ -3875,11 +3920,15 @@ export default class ClaudeMascotsExtension extends Extension {
         const {_leftBox: left, _centerBox: center, _rightBox: right} = Main.panel;
         const natural = actor => actor.get_preferred_width(-1)[1];
         const others = box => natural(box) - (slot.get_parent() === box ? natural(slot) : 0);
+        // (While a window covers the bar nothing in it has a place: then the clock
+        // is where it was.)
+        if (center.has_allocation() || this._clockX === null)
+            this._clockX = center.x;
         // (The clock is in the middle of the windows, so next to a dock it is
         // not in the middle of the bar.)
         if (center.width > 0) {
-            const side = slot.get_parent() === left ? center.x
-                : Main.panel.width - center.x - center.width;
+            const side = slot.get_parent() === left ? this._clockX
+                : Main.panel.width - this._clockX - center.width;
             return side - others(slot.get_parent());
         }
         return Main.panel.width - others(left) - others(right);
@@ -3888,8 +3937,8 @@ export default class ClaudeMascotsExtension extends Extension {
     // Names that do not fit in are cut shorter, the longest ones first. If
     // too little would be left of them, only the marks are there.
     _fitTags(slot, mascots) {
-        // (While one of them dies by the vines nobody moves: only those who
-        // come get a name that fits.)
+        // (While one of them dies nobody moves: only those who come get a name
+        // that fits.)
         const still = slot === this._homeSlot && mascots.some(m => m.man?.over);
         const named = mascots.filter(m => m.tag && !(still && m.spot !== null));
         const {branch} = this._flow;
@@ -3903,11 +3952,9 @@ export default class ClaudeMascotsExtension extends Extension {
         // (Those in the middle sit in the room of those that work.)
         for (const mascot of slot === this._homeSlot ? [...mascots, ...this._middle] : mascots)
             room -= mascot.pixelWidth + pad + (named.includes(mascot) ? 0 : mascot.tagRoom);
-        // (And the branch sits in the corner.)
-        if (slot === this._cornerSlot && branch.length > 0) {
-            room -= this._scale * (ShadowStage.crowded(branch) ? BRANCH_FULL
-                : branch.length * BRANCH.raven + BRANCH_ROOM);
-        }
+        // (And in the corner are those who wait.)
+        if (slot === this._cornerSlot)
+            room -= this._scale * ShadowStage.roomFor(branch);
 
         const measure = (tag, text) => {
             if (tag.text !== text)
@@ -3954,7 +4001,7 @@ export default class ClaudeMascotsExtension extends Extension {
             } else {
                 for (const mascot of mascots)
                     width += mascot.pixelWidth + mascot.tagRoom + pad;
-                this._shadows.arrange(this._flow.branch, this._countRavens());
+                this._shadows.arrange(this._flow.branch, place => this._countRavens(place));
                 width += this._shadows.width * this._scale;
             }
             slot.remove_all_transitions();
@@ -4043,7 +4090,7 @@ export default class ClaudeMascotsExtension extends Extension {
         const pad = GAP * this._scale;
 
         // At the left they line up from the left, in the corner from the right.
-        // (The branch is the first thing there.)
+        // (Those who wait there are the first thing.)
         for (const mascot of this._home)
             mascot.targetX = homeX + mascot.spot;
         const free = homeX + (this._home.length ? this._homeWidth : pad);
@@ -4097,6 +4144,7 @@ export default class ClaudeMascotsExtension extends Extension {
         if (this._remeasure) {
             this._remeasure = false;
             this._makeRoom();
+            this._measure();
         }
 
         // Another screen, or another size (also while the desktop starts):
@@ -4125,21 +4173,22 @@ export default class ClaudeMascotsExtension extends Extension {
             }
             const distance = Math.abs(mascot.targetX - mascot.absX);
             if (mascot.crosses) {
-                // (The vines have to let go of the ground first.)
+                // (Vines have to let go of the ground first.)
+                const holds = mascot.man.way.ravens && mascot.man.grown > 0;
                 mascot.dragged = 0;
                 if (distance < 0.5 || !animate)
                     this._arrives(mascot);
-                else if (mascot.man.grown > 0)
+                else if (holds)
                     mascot.man.leaving = true;
                 if (mascot.man.leaving)
                     this._wakeFlow();
-                if (mascot.man.grown > 0)
+                if (holds)
                     continue;
             }
             if (distance < 0.5) {
                 mascot.absX = mascot.targetX;
             } else if (mascot.man && !mascot.crosses && animate) {
-                // The vines drag him along.
+                // What holds him drags him along.
                 mascot.dragged = Math.sign(mascot.targetX - mascot.absX) *
                     Math.max(DRAG_SPEED * this._scale, distance / DRAG_SECONDS);
                 someoneWalks = true;
@@ -4168,14 +4217,14 @@ export default class ClaudeMascotsExtension extends Extension {
         }
     }
 
-    // All who can walk, or be dragged along: those who are there, and the
-    // people of the shadow king also while they die.
+    // All who can walk, or be dragged along: those who are there, and those who
+    // just die for a king.
     _movers() {
         return [...this._mascots.values(), ...[...this._dying].filter(m => m.man)];
     }
 
-    // One of the people of the shadow king has walked to another place: there
-    // the vines hold him again.
+    // One of the people of a king has walked to another place: there he stays,
+    // and his vines hold him again.
     _arrives(mascot) {
         mascot.absX = mascot.targetX;
         mascot.crosses = false;
@@ -4283,7 +4332,7 @@ export default class ClaudeMascotsExtension extends Extension {
         }
     }
 
-    // The same for the branch and all who sit on it.
+    // The same for all who wait in the corner, and what they sit on.
     _placeShadows() {
         if (this._cornerEnd === undefined)
             return;
@@ -4431,7 +4480,7 @@ export default class ClaudeMascotsExtension extends Extension {
         });
         mark();
         looks.add_child(tiles);
-        // (The people of the shadow king have no choice.)
+        // (The people of some kings have no choice.)
         if (choices.length > 1)
             menu.addMenuItem(looks);
         else
@@ -4458,15 +4507,15 @@ export default class ClaudeMascotsExtension extends Extension {
         this._endMenu(menu);
     }
 
-    // The menu of a raven on the branch, or of all of them (`actor` is their
-    // number then).
-    _openRavenMenu(actor, session = null) {
+    // The menu of a raven in the corner, or of all `ravens` there (`actor` is
+    // their number then).
+    _openRavenMenu(actor, session = null, ravens = this._flow.branch) {
         const menu = this._beginMenu(actor);
         if (!menu)
             return;
         if (session)
             menu.addAction('Send it home', () => this._dismiss([session]));
-        const all = this._flow.branch.map(raven => this._sessions.get(raven.id)).filter(one => one);
+        const all = ravens.map(raven => this._sessions.get(raven.id)).filter(one => one);
         if (!session || all.length > 1)
             this._addSendHome(menu, all, true);
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
@@ -4667,8 +4716,8 @@ export default class ClaudeMascotsExtension extends Extension {
                 look: Math.floor(n / 4) % 2 ? 1 : -1,
                 time: n,
                 spin: n,
-                // (Out of the ground, but not out of the vines.)
-                ...mascot.man ? {held: true, grown: 0, bound: 1, gore: mascot.gore} : {},
+                // (Vines are out of the ground, but he is not out of them.)
+                ...mascot.man ? {held: true, grown: mascot.man.way.ravens ? 0 : 1, bound: 1, gore: mascot.gore} : {},
             };
             drawSprite(cr, width, height, pose, MASCOT_COLORS, mascot.shown);
             cr.$dispose();
@@ -4799,13 +4848,13 @@ export default class ClaudeMascotsExtension extends Extension {
     // Give the soft box to the mascot whose Claude window is in front. If
     // several mascots share that window (every chat has a mascot of its
     // own, and they are all in the Claude app), it is the one of the chat
-    // you last wrote to.
+    // you last wrote to, and never a helper agent.
     _markActive() {
         if (!this._mascots)
             return;
         const front = global.display.focus_window;
         const inFront = front
-            ? [...this._mascots.values()].filter(m => this._findWindow(m) === front) : [];
+            ? [...this._mascots.values()].filter(m => !this._isHelper(m) && this._findWindow(m) === front) : [];
         const latest = Math.max(...inFront.map(m => m.usedAt));
         const active = inFront.find(m => m.usedAt === latest);
         for (const mascot of this._mascots.values())
@@ -4816,13 +4865,14 @@ export default class ClaudeMascotsExtension extends Extension {
 
     // If it is switched on, every terminal window with a Claude in it has
     // its mascot in the title bar as well (see titlebar.js). If several
-    // mascots share a window, it is the one you last wrote to.
+    // mascots share a window, it is the one you last wrote to: the king, and not
+    // one of his helper agents.
     _updateTitleBars() {
         const living = new Map();   // window id -> its mascot
         if (this._settings?.get_boolean('title-bar')) {
             for (const mascot of this._mascots.values()) {
                 const other = living.get(mascot.windowId);
-                if (mascot.windowId && (!other || mascot.usedAt > other.usedAt))
+                if (mascot.windowId && !this._isHelper(mascot) && (!other || mascot.usedAt > other.usedAt))
                     living.set(mascot.windowId, mascot);
             }
         }
@@ -4901,7 +4951,7 @@ export default class ClaudeMascotsExtension extends Extension {
     }
 
     _openWindow(mascot) {
-        // A raven on the branch: you have seen that its agent is finished.
+        // A raven in the corner: you have seen that its agent is finished.
         if (mascot instanceof Perch) {
             const {sessions} = mascot;
             const window = this._findWindow(sessions[0]);
@@ -4969,7 +5019,7 @@ export default class ClaudeMascotsExtension extends Extension {
         }[status];
     }
 
-    // For one whose raven sits on the branch. (A chat is known by its folder.)
+    // For one whose raven waits in the corner. (A chat is known by its folder.)
     _ravenText({agent, name, cwd, stamp}) {
         return this._helperText({name: agent ? name : this._folderName(cwd), status: 'done', stamp});
     }

@@ -19,6 +19,7 @@ import HALO_FILM from './films/halo.js';
 import ORB_FILM from './films/orb.js';
 import {BIRD_OF, COSTUMES} from './court.js';
 import * as DESERT from './desert.js';
+import {GEAR} from './gear.js';
 import {levelOf} from './levels.js';
 import {BLOOD, painter} from './painter.js';
 import {RAVEN_ROOM, ravenParts, ravenStep} from './royal.js';
@@ -1516,6 +1517,16 @@ function propStep(prop, pose) {
     return t < rest ? 0 : 1 + Math.floor((t - rest) / every);
 }
 
+/* Does what it wears, or holds, do something right now (see gear.js)? Only
+ * while its arms type: not on its way to its place, and not while it strikes.
+ */
+function worksAlong(design, pose) {
+    return Boolean(GEAR[design.prop] && !design.away && pose?.busy && pose.frame?.startsWith('work'));
+}
+
+// For how many steps it has done that. (`typed`: since Claude began.)
+const workStep = pose => Math.floor(pose.typed ?? pose.time ?? 0);
+
 // Does this design move by itself (a magic orb, a flame, dripping blood)?
 // Then its picture needs `time` in the pose.
 export function animated(design) {
@@ -1541,7 +1552,11 @@ export function pictureStep(design, time, pose = null) {
     if (prop?.magic || prop?.costume || (design.kills ?? 0) >= DRIPS_FROM || burning(design) ||
         (prop?.grown && levelOf(design) > 0))
         return time;
-    const step = prop ? propStep(prop, pose ?? {time}) : 0;
+    let step = prop ? propStep(prop, pose ?? {time}) : 0;
+    if (prop && worksAlong(design, pose)) {
+        const n = workStep(pose);
+        step = `${step}/g${GEAR[design.prop].picture?.(n) ?? n}`;
+    }
     return design.raven === 'here' ? `${step}/${ravenStep(time)}` : step;
 }
 
@@ -1592,6 +1607,11 @@ function reachOf(design) {
         if (burning(design))
             left = right = FIRE_ROOM[levelOf(design)];
     }
+    // (There is always room for what it does at work: nobody has to move
+    // aside when Claude begins.)
+    const room = GEAR[design.prop]?.reach;
+    if (room)
+        [left, right] = [Math.max(left, room[0]), Math.max(right, room[1])];
     if (prop?.grown)
         [left, right] = prop.grown.REACH[levelOf(design)];
     // (A raven sits on its left arm, or is about to.)
@@ -1658,6 +1678,54 @@ function haloParts(add, x0, y0, pose, base, fine) {
         paceOf(pose, PROPS.halo.pace), base, fine);
 }
 
+// The colours of a prop: a function that knows the one of each letter, and how
+// well it is seen: [[r, g, b], alpha], or null. `base`: see `accent`.
+function inkOf(prop, base) {
+    const colours = new Map();
+    return letter => {
+        if (!colours.has(letter)) {
+            const tint = prop.tints?.[letter];
+            let colour = prop.colors[letter];
+            if (letter === prop.accent)
+                colour = base;
+            else if (tint > 0)
+                colour = base.map(v => v + (1 - v) * tint);
+            else if (tint < 0)
+                colour = base.map(v => v * (1 + tint));
+            colours.set(letter, colour ? [colour.slice(0, 3), colour[3] ?? 1] : null);
+        }
+        return colours.get(letter);
+    };
+}
+
+// Which of the colours of blood is on this spot of a prop, or -1. `red`: see
+// bloodOnProp, `x`: where the spot is on the mascot.
+const bloodAt = (red, x, c, r) => (red && speck(x, r + 40) < red ? speck(c, r) < 60 ? 0 : 1 : -1);
+
+/* What a prop looks like right now, for what it does while Claude works (see
+ * gear.js): {rows, ink, x, y}. Blood that is on it has letters of its own, so
+ * it stays where it is when the thing turns.
+ */
+function wornBy(design) {
+    const prop = PROPS[design.prop];
+    const red = bloodOnProp(design);
+    const ink = inkOf(prop, design.accent ?? prop.colors[prop.accent]);
+    const x = prop.on === 'hand' ? prop.x : prop.on === 'back' ? -prop.left : 0;
+    const from = prop.on === 'hand' ? HAND_ROW.stand * CELL - prop.grip : (prop.sink ?? 0) - propSize(prop)[1];
+    return {
+        x,
+        y: BODY.top + from,
+        rows: propPicture(design.prop, 0).map((row, r) => [...row].map((letter, c) => {
+            const stain = ink(letter) ? bloodAt(red, x + c, c, r) : -1;
+            return stain < 0 ? letter : `${stain}`;
+        }).join('')),
+        ink: letter => {
+            const [colour, alpha] = BLOOD[letter] ? [BLOOD[letter], 1] : ink(letter);
+            return [...colour, alpha];
+        },
+    };
+}
+
 /* Works out a prop as a list of squares (see spriteParts).
  *   name     which one (from PROPS)
  *   x0, y0   where its top left corner goes, in pixels
@@ -1672,23 +1740,7 @@ function propParts(add, name, x0, y0, floor, pose, design, fine, arms = [0, 0]) 
         return;
     }
 
-    // The colour of a letter, and how well it is seen: [[r, g, b], alpha].
-    const colours = new Map();
-    const colourOf = letter => {
-        if (!colours.has(letter)) {
-            const tint = prop.tints?.[letter];
-            let colour = prop.colors[letter];
-            if (letter === prop.accent)
-                colour = base;
-            else if (tint > 0)
-                colour = base.map(v => v + (1 - v) * tint);
-            else if (tint < 0)
-                colour = base.map(v => v * (1 + tint));
-            colours.set(letter, colour ? [colour.slice(0, 3), colour[3] ?? 1] : null);
-        }
-        return colours.get(letter);
-    };
-
+    const colourOf = inkOf(prop, base);
     const red = bloodOnProp(design);
     const {from = Infinity, wide = 0} = prop.guards ?? {};
     propPicture(name, propStep(prop, pose)).forEach((row, r) => {
@@ -1702,8 +1754,9 @@ function propParts(add, name, x0, y0, floor, pose, design, fine, arms = [0, 0]) 
             if (!found)
                 continue;
             let [colour, alpha] = found;
-            if (red && speck(x0 + c, r + 40) < red)
-                [colour, alpha] = [BLOOD[speck(c, r) < 60 ? 0 : 1], 1];
+            const stain = bloodAt(red, x0 + c, c, r);
+            if (stain >= 0)
+                [colour, alpha] = [BLOOD[stain], 1];
             const down = r < from ? 0 : c < wide ? arms[0] : c >= row.length - wide ? arms[1] : 0;
             add(x0 + c, y0 + r + down, 1, 1, colour, alpha);
         }
@@ -1717,11 +1770,13 @@ function propParts(add, name, x0, y0, floor, pose, design, fine, arms = [0, 0]) 
  * They are painted one after the other, so a later one covers an earlier
  * one, or tints it if it is see-through.
  *
- *   pose        {frame, lift, eyesClosed, look, twinkle, time, spin, busy}
+ *   pose        {frame, lift, eyesClosed, look, twinkle, time, spin, busy, typed}
  *                 lift: how far the mascot is off the ground (half squares)
  *                 look: -1 looks left, 0 straight, 1 right
  *                 time: counts up, for what moves by itself (see animated);
  *                       spin: the same, but faster while Claude works (busy)
+ *                 typed: for how long its arms have typed, for gear that
+ *                       works along (see gear.js)
  *   colors      {body: [r, g, b], eye: [r, g, b]}  (each 0..1)
  *   design      {prop, accent, blood, kills, felled}
  *   fine        true: for a screen with small pixels (200 %). A prop that
@@ -1747,17 +1802,18 @@ export function spriteParts(pose, colors, design, fine = false) {
     // hops, out of the picture: that is where the top bar ends.
     const prop = design.away && !costume ? null : PROPS[design.prop];
     const burns = burning(design) && prop;
-    // A king, or one of his people, is painted in layers (see court.js).
-    const layers = costume && painter(add, {
+    const layered = (posed, figure) => painter(add, {
         head: head * CELL + top - ROWS_ABOVE * CELL,
         hand: (HAND_ROW[frame] - HAND_ROW.stand) * CELL + top - ROWS_ABOVE * CELL,
         left: perchOf({frame, lift}) - perchOf({frame: 'stand'}),
         lift: ROWS_ABOVE * CELL - top,
         // (Where they are for one that stands; the painter moves them.)
-        eyes: pose.eyesClosed ? [] : [3, 8].map(c =>
-            [c * CELL + (pose.look ?? 0), (ROWS_ABOVE + 2) * CELL]),
-    }, pose, design.accent ?? prop.colors[prop.accent],
-    {rows, headRow: head, body: colors.body, own: !design.accent, level: levelOf(design)});
+        eyes: posed.eyesClosed ? [] : [3, 8].map(c =>
+            [c * CELL + (posed.look ?? 0), (ROWS_ABOVE + 2) * CELL]),
+    }, posed, design.accent ?? prop.colors[prop.accent],
+    {rows, headRow: head, body: colors.body, own: !design.accent, level: levelOf(design), ...figure});
+    // A king, or one of his people, is painted in layers (see court.js).
+    const layers = costume && layered(pose);
     const aside = costume?.pulls?.(layers) ?? 0;
     if (layers)
         layers.aside = aside;
@@ -1778,7 +1834,15 @@ export function spriteParts(pose, colors, design, fine = false) {
             flicker, levelOf(design));
     } else if (costume) {
         costume.behind(layers);
-    } else if (prop?.on === 'back') {
+    }
+    // What it wears, or holds, does something of its own while Claude works
+    // (see gear.js).
+    const gear = prop && worksAlong(design, pose) ? GEAR[design.prop] : null;
+    const works = gear && layered({...pose, time: workStep(pose)}, {worn: wornBy(design)});
+    if (gear?.look)
+        pose = {...pose, look: gear.look(works.step)};
+    gear?.behind?.(works);
+    if (!burns && !costume && prop?.on === 'back') {
         propParts(add, design.prop, -prop.left,
             top + head * CELL + (prop.sink ?? 0) - propSize(prop)[1],
             top + ROWS * CELL, pose, design, fine);
@@ -1839,6 +1903,8 @@ export function spriteParts(pose, colors, design, fine = false) {
     // is, in pixels below the top of the body.
     if (costume) {
         costume.front(layers);
+    } else if (gear?.wears) {
+        gear.wears(works);
     } else if (prop && prop.on !== 'back') {
         const tall = propSize(prop)[1];
         let first;
@@ -1858,6 +1924,7 @@ export function spriteParts(pose, colors, design, fine = false) {
             top + ROWS * CELL, pose, design, fine, arms.map(down => down - head * CELL));
     }
 
+    gear?.front?.(works);
     grown?.front(add, levelOf(design), pose);
     if (burns)
         emberParts(addFire, flicker, levelOf(design));

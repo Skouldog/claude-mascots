@@ -135,7 +135,7 @@
 
     <key name="king" type="b">
       <default>true</default>
-      <summary>A chat that starts other chats, or has helper agents in the background, wears a big crown; each of those has a mascot of its own, and a raven sits on those that work</summary>
+      <summary>A chat that starts other chats, or has helper agents in the background, wears a big crown; each of those has a mascot of its own for as long as it works</summary>
     </key>
 
     <key name="king-look" type="s">
@@ -150,7 +150,7 @@
         <choice value="king"/>
       </choices>
       <default>'shadowKing'</default>
-      <summary>What a king wears; his raven and all who work for him go with it</summary>
+      <summary>What a king wears; all who work for him, and his place in the title bar, go with it</summary>
     </key>
 
     <key name="agent-names" type="b">

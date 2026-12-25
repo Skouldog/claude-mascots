@@ -28,8 +28,9 @@ import {drawBolt, drawDust, makeBolt, makeDust} from '../claude-mascots@tom.loca
 import {
     RELICS, drawRelic, isFar, makeRelic, relicFrame, relicSize,
 } from '../claude-mascots@tom.local/graves.js';
+import {KING_PLACES} from '../claude-mascots@tom.local/kingplaces.js';
 import {OWN_PLACES} from '../claude-mascots@tom.local/ownplaces.js';
-import {HEIGHT, PLACES, cutOf, drawLife, drawPlace, homeOf, paceOf} from '../claude-mascots@tom.local/places.js';
+import {HEIGHT, PLACES, cutOf, drawLife, drawPlace, homeOf, isRoyal, paceOf} from '../claude-mascots@tom.local/places.js';
 import {
     BODY, CHAT_COLORS, MASCOT_COLORS, PROPS, addBlood, bodyLeft, canvasSize, drawSprite,
     isOwned, landingPose, spriteGrid,
@@ -855,7 +856,7 @@ function placeScene(place, prop, colour, {room, light = false, kind = ''} = {}) 
     const each = cut.width + 14;
     return {
         name: `place-${name}${kind && `-${kind}`}`,
-        title: `Title bar: ${(PLACES[name] ?? OWN_PLACES[name]).name}${kind && `, ${kind}`}`,
+        title: `Title bar: ${({...PLACES, ...OWN_PLACES, ...KING_PLACES})[name].name}${kind && `, ${kind}`}`,
         note: 'Used up: 0 to 25 %, to 50 %, to 75 %, to 90 %, and more.',
         width: each * 5, height: HEIGHT + 6, seconds: 14, fps: TICKS, back: light ? [0.94, 0.94, 0.94] : [0.18, 0.18, 0.20],
         draw(cr, t) {
@@ -869,11 +870,12 @@ function placeScene(place, prop, colour, {room, light = false, kind = ''} = {}) 
             for (let age = 0; age < 5; age++) {
                 const used = [8, 37, 62, 82, 97][age];
                 const cut = cutOf(name, design, room, used);
-                const now = {used, time: tick, speed: Number(works), way};
+                const now = {used, time: tick, speed: Number(works || isRoyal(name)), way};
+                const step = isRoyal(name) ? tick : Math.floor(tick / 2) * paceOf(name, true);
                 cr.save();
                 cr.translate(7 + age * each, 3);
                 drawPlace(cr, 1, name, age, design.accent, {cut, light, used});
-                drawLife(cr, 1, name, age, design.accent, Math.floor(tick / 2) * paceOf(name, true), pose, design, cut, now);
+                drawLife(cr, 1, name, age, design.accent, step, pose, design, cut, now);
                 cr.restore();
             }
         },
@@ -881,8 +883,9 @@ function placeScene(place, prop, colour, {room, light = false, kind = ''} = {}) 
 }
 scenes.push(placeScene('castle', 'crown', 'red'), placeScene('tree', 'wizardHat', 'purple'),
     placeScene('camp', 'sword', 'cyan'));
-// Those of the legendary looks: as they are, in a narrow window, and in a light one.
-for (const prop of Object.keys(OWN_PLACES)) {
+// Those of the legendary looks and of the kings: as they are, in a narrow
+// window, and in a light one.
+for (const prop of [...Object.keys(OWN_PLACES), ...Object.keys(KING_PLACES)]) {
     scenes.push(placeScene('camp', prop), placeScene('camp', prop, null, {room: 70, kind: 'narrow'}),
         placeScene('camp', prop, null, {light: true, kind: 'light'}));
 }

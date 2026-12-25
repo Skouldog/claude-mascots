@@ -153,3 +153,77 @@ export class Brush {
         }
     }
 }
+
+/* What a place is painted on. Its pixels are mixed here first, and then painted
+ * in stripes, colour by colour: a picture is up to two thousand pixels, one on
+ * top of the other, and each by itself would be a lot of work.
+ */
+const FINE = 255;           // so many shades has a colour,
+const ROUGH = 63;           // and one that is see-through: nobody sees the rest
+const share = (v, steps) => Math.round(Math.min(1, v) * steps);
+export class Sheet {
+    constructor() {
+        this.width = 0;
+    }
+
+    // An empty one, `width` pixels wide. (The same can be used again and again.)
+    clear(width) {
+        if (this.width === width) {
+            this._solid.fill(0);
+            return;
+        }
+        this.width = width;
+        this._colours = new Float32Array(3 * width * HEIGHT);
+        this._solid = new Float32Array(width * HEIGHT);
+    }
+
+    put(x, y, colour, alpha) {
+        const at = y * this.width + x;
+        const c = this._colours;
+        const under = this._solid[at] * (1 - alpha);
+        const all = alpha + under;
+        this._solid[at] = all;
+        for (let k = 0; k < 3; k++)
+            c[3 * at + k] = under > 0 ? (colour[k] * alpha + c[3 * at + k] * under) / all : colour[k];
+    }
+
+    // `px`: how big one pixel is
+    paint(cr, px) {
+        const {width, _colours: c, _solid: solid} = this;
+        const stripes = new Map();      // colour, as a number -> [[x, y, how long], ...]
+        for (let y = 0, at = 0; y < HEIGHT; y++) {
+            let last = null;
+            let stripe = null;
+            for (let x = 0; x < width; x++, at++) {
+                if (solid[at] <= 0) {
+                    last = null;
+                    continue;
+                }
+                const rough = solid[at] < 0.99;
+                const steps = rough ? ROUGH : FINE;
+                const colour = ((share(c[3 * at], steps) * 256 + share(c[3 * at + 1], steps)) * 256 +
+                    share(c[3 * at + 2], steps)) * 256 + share(solid[at], steps);
+                const key = rough ? -colour : colour;
+                if (key === last) {
+                    stripe[2]++;
+                    continue;
+                }
+                last = key;
+                stripe = [x, y, 1];
+                const same = stripes.get(key);
+                if (same)
+                    same.push(stripe);
+                else
+                    stripes.set(key, [stripe]);
+            }
+        }
+        for (const [key, list] of stripes) {
+            const steps = key < 0 ? ROUGH : FINE;
+            const part = by => Math.floor(Math.abs(key) / by) % 256 / steps;
+            cr.setSourceRGBA(part(2 ** 24), part(2 ** 16), part(2 ** 8), part(1));
+            for (const [x, y, long] of list)
+                cr.rectangle(x * px, y * px, long * px, px);
+            cr.fill();
+        }
+    }
+}

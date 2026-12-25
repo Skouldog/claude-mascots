@@ -14,7 +14,6 @@
  *
  *   name       what it is called
  *   royal      true: a king. Nobody else wears it.
- *   vines      true: a king who has his people bound and crushed (see flow.js)
  *   court      the name of the king it belongs to. Only his people wear it.
  *   accent, colors   as with a prop: what takes the colour of the chat
  *   costume    {left, right    how far it reaches out to each side of the body
@@ -47,6 +46,7 @@ import {CAPTIVES} from './captives.js';
 import {fireKing, iceKing, moonKing} from './elements.js';
 import {LEGENDS} from './legends.js';
 import {dark, dusk, hex, lit, noise, palette, shiningEyes, within} from './painter.js';
+import {PRISONERS, bloody} from './prisoners.js';
 // ---- the shadow king -----------------------------------------------------------
 
 const NIGHT = palette({
@@ -121,7 +121,8 @@ const shadowKing = {
     },
 };
 
-// (Who works for him: see bound.js.)
+// (Who works for him: see bound.js. And for the others: captives.js and
+// prisoners.js.)
 
 // ---- the bone king -------------------------------------------------------------
 
@@ -179,47 +180,6 @@ const boneKing = {
             const f = (c.t * 1.7 + x) % 1;
             c.dot(c.base, x + (f > 0.5 ? 1 : 0), 4 - f * 3, 1, 1, (1 - f) * 0.8);
         }
-    },
-};
-// One of his: a small skeleton with a club.
-const SKULLCAP = [
-    '......IIIIIIIIIIIi......',
-    '.....IIIIIIIIIIIIii.....',
-    '....IIIIIIIIIIIIIIij....',
-    '....IIkkkkIIIIkkkkij....',
-    '....IIkkkkIIIIkkkkij....',
-    '....IIkkkkIIIIkkkkij....',
-    '....IIIkkIIkkIIkkIij....',
-    '.....IIIIIIkkIIIIij.....',
-    '.....iIkIkIIkIkIijj.....',
-    '......IiIiIiIiIijj......',
-];
-const skeleton = {
-    hops: 0.8,
-    left: 2, right: 8,
-    tone: [0.05, 0.05, 0.06],
-    dim: (r, c) => within(dusk(0.42, 0.72)(r, c), 0, 1),
-    behind() {},
-    eyes() {},
-    front(c) {
-        c.art(SKULLCAP, BONE, 0, 7);
-        c.where.eyes.forEach(([x, y]) => {
-            c.dot(c.base, x, y - 1, 2, 2);
-            c.dot(c.glow, x, y - 1);
-        });
-        // Its ribs, and the bones in its arms and legs.
-        for (let i = 0; i < 2; i++) {
-            c.dot(BONE.I, 7, 18 + i * 2, 4, 1);
-            c.dot(BONE.i, 13, 18 + i * 2, 4, 1);
-        }
-        c.dot(BONE.I, 11, 17, 2, 5);
-        c.dot(BONE.I, 1, 15, 3, 1);
-        c.dot(BONE.i, 20, 15, 3, 1);
-        for (const x of [4, 8, 14, 18])
-            c.dot(BONE[x < 10 ? 'I' : 'i'], x, 22, 1, 4, 1, 'floor');
-        c.art(['.II...', 'IIIi..', 'IIIij.', '.iIij.', '..Iij.', '..Ii..', '.Iij..', '.Ii...', '.Ii...', '.Ij...', '.ij...'],
-            BONE, 23, 6, {to: 'hand'});
-        c.dot(c.base, 24, 8, 2, 1, c.busy ? 1 : 0.6, 'hand');
     },
 };
 
@@ -288,45 +248,6 @@ const ravenKing = {
         c.dot([1, 1, 1], 11, 4, 1, 1, 0.35 + 0.35 * Math.sin(c.t * 2));
     },
 };
-// One of his: feathers all over, and a mask with a long beak.
-const PLUMES = [
-    '.....L....L....L..l.....',
-    '....LlL..Lll..Lll.lL....',
-    '....LllLLlllLLlllLllL...',
-    '...LLlplLllplLllplLlpL..',
-    '...LllppLlppplppplllpL..',
-    '...Llpppplppppppppplpk..',
-];
-const BEAK_MASK = [
-    '.....SSSSSSSSSSssssd....',
-    '....SAAAASsssSdAAAAsd...',
-    '....SAbbASFFffdAbbAsd...',
-    '....SAbbAFFFfffAbbAd....',
-    '....SAAAAFNFfNfAAAAd....',
-    '.....sssFFFFfffNdd......',
-    '........FFFFffNN........',
-    '.........FFFffN.........',
-    '..........FFfN..........',
-    '..........FffN..........',
-    '...........fN...........',
-];
-const plumed = {
-    hops: 0.6,
-    left: 6, right: 6,
-    tone: [0.05, 0.03, 0.10],
-    dim: dusk(0.10, 0.52),
-    behind(c) {
-        const puff = c.busy ? (c.step >> 2) % 2 : 0;
-        c.art(COLLAR.slice(6), FEATHERS, -5 - puff, 12);
-        c.art(COLLAR.slice(6), FEATHERS, 15 + puff, 12, {mirrored: true});
-    },
-    eyes() {},
-    front(c) {
-        c.art(PLUMES, FEATHERS, 0, 5);
-        c.art(BEAK_MASK, FEATHERS, 0, 10);
-        c.where.eyes.forEach(([x, y], i) => c.dot(c.glow, x, y, 2, 1));
-    },
-};
 
 // ---- the fallen king -----------------------------------------------------------
 
@@ -386,44 +307,6 @@ const fallenKing = {
         });
     },
 };
-// One of his: a knight who has seen better days.
-const DENTED_HELM = [
-    '...........bAA..........',
-    '.......A..bAAb.A........',
-    '......MMMbAAbmnn........',
-    '....MMmmmmAAmmmmnn......',
-    '...MMmmmommmmmmmmnnN....',
-    '...MmUmmmommmmmmmnnN....',
-    '...MmUUmmmommmmmmnnN....',
-    '...MMMMMMMMMMMMMMMnN....',
-    '...NKKKKKKKMKKKKKKKN....',
-    '...NKKKKKKKMKKKKKKKN....',
-    '...NKKKKKKKMKKKKKKKN....',
-    '...MmmmNKKMmKKNmmmnN....',
-    '...Mmo.mNKMmKNmmmmnN....',
-    '...Mo...mNMmNmmUmnN.....',
-    '....m...mmMmmmmUnN......',
-    '.........mMmnnnN........',
-];
-const knight = {
-    hops: 0.6,
-    left: 4, right: 10,
-    tone: [0.10, 0.03, 0.05],
-    dim: dusk(0.08, 0.50),
-    behind: c => c.art(TORN_CAPE.slice(3), RUIN, -4, 16),
-    eyes() {},
-    front(c) {
-        c.art(DENTED_HELM, RUIN, 0, 3);
-        c.where.eyes.forEach(([x, y]) => {
-            c.dot(c.base, x, y, 2, 1);
-            c.dot(c.glow, x, y);
-        });
-        // A tabard in the colour of the chat, torn at the hem,
-        c.art(['AAAAAbbbbb', 'AAAAAbbbbC', 'AbAAAbbCbC', 'A.AbAb.CbC', 'b..A.b..C.'], RUIN, 7, 19);
-        // and a sword that broke off.
-        c.art(['....M', '..MMm', '..Mmn', '..Mmn', '..Mmn', '..Mmn', 'zYYyzZ', '..uU.', '..uU.', '..yz.'], RUIN, 22, 8, {to: 'hand'});
-    },
-};
 
 // ---- all of them -------------------------------------------------------------
 
@@ -431,11 +314,11 @@ const look = (name, base, costume, more) => ({
     name, on: 'body', accent: 'A', colors: {A: hex(base)}, costume, ...more,
 });
 const ICE = '#59b7e8', SOUL = '#45e08f', VIOLET = '#a56bf5', EMBER = '#e0342c';
-const FLAME = '#ff8f26', FROST = '#7fe3ff', MOON = '#c9cdee';
+const FLAME = '#ff8f26', FROST = '#7fe3ff', MOON = '#c9cdee', TREASURE = '#f0b93a';
 
 // What the kings and their people wear, by name (they join PROPS).
 export const COSTUMES = {
-    shadowKing: look('Shadow king', ICE, shadowKing, {royal: true, vines: true}),
+    shadowKing: look('Shadow king', ICE, shadowKing, {royal: true}),
     boneKing: look('Bone king', SOUL, boneKing, {royal: true}),
     ravenKing: look('Raven king', VIOLET, ravenKing, {royal: true}),
     fallenKing: look('Fallen king', EMBER, fallenKing, {royal: true}),
@@ -444,22 +327,24 @@ export const COSTUMES = {
     iceKing: look('Ice king', FROST, iceKing, {royal: true}),
     moonKing: look('Moon king', MOON, moonKing, {royal: true}),
 
-    // (See bound.js, and flow.js for what becomes of them.)
+    // (See bound.js for these, and flow.js for what becomes of all of them.)
     shadowThorns: look('Bound by thorns', ICE, vines, {court: 'shadowKing'}),
 
-    boneClub: look('Skeleton', SOUL, skeleton, {court: 'boneKing'}),
-    ravenMask: look('Plumed one', VIOLET, plumed, {court: 'ravenKing'}),
-    fallenKnight: look('Broken knight', EMBER, knight, {court: 'fallenKing'}),
+    // (See prisoners.js.)
+    boneCaged: look('In the ribs', SOUL, PRISONERS.caged, {court: 'boneKing'}),
+    ravenPrey: look('Prey of the ravens', VIOLET, PRISONERS.prey, {court: 'ravenKing'}),
+    fallenPierced: look('Pierced', EMBER, PRISONERS.pierced, {court: 'fallenKing'}),
+    goldTouched: look('Touched by gold', TREASURE, PRISONERS.gilded, {court: 'king'}),
 
     // (See captives.js.)
-    fireAblaze: look('Ablaze', FLAME, CAPTIVES.ablaze, {court: 'fireKing'}),
-    fireChains: look('In glowing chains', FLAME, CAPTIVES.chained, {court: 'fireKing'}),
-    fireAshes: look('To ashes', FLAME, CAPTIVES.toAshes, {court: 'fireKing'}),
-    iceBlock: look('In a block of ice', FROST, CAPTIVES.frozen, {court: 'iceKing'}),
-    iceHalf: look('Half frozen', FROST, CAPTIVES.halfFrozen, {court: 'iceKing'}),
-    moonThreads: look('On the threads of the moon', MOON, CAPTIVES.onThreads, {court: 'moonKing'}),
-    moonCrescent: look('Chained to the crescent', MOON, CAPTIVES.toCrescent, {court: 'moonKing'}),
-    moonDark: look('Swallowed by the new moon', MOON, CAPTIVES.swallowed, {court: 'moonKing'}),
+    fireAblaze: look('Ablaze', FLAME, bloody(CAPTIVES.ablaze), {court: 'fireKing'}),
+    fireChains: look('In glowing chains', FLAME, bloody(CAPTIVES.chained), {court: 'fireKing'}),
+    fireAshes: look('To ashes', FLAME, bloody(CAPTIVES.toAshes), {court: 'fireKing'}),
+    iceBlock: look('In a block of ice', FROST, bloody(CAPTIVES.frozen), {court: 'iceKing'}),
+    iceHalf: look('Half frozen', FROST, bloody(CAPTIVES.halfFrozen), {court: 'iceKing'}),
+    moonThreads: look('On the threads of the moon', MOON, bloody(CAPTIVES.onThreads), {court: 'moonKing'}),
+    moonCrescent: look('Chained to the crescent', MOON, bloody(CAPTIVES.toCrescent), {court: 'moonKing'}),
+    moonDark: look('Swallowed by the new moon', MOON, bloody(CAPTIVES.swallowed), {court: 'moonKing'}),
 
     // Looks for everyone, from the chests: they have a tier. (See legends.js.)
     windRose: look('Wind rose', '#e0463a', LEGENDS.windRose, {tier: 'legendary'}),
@@ -469,8 +354,7 @@ export const COSTUMES = {
     frostStag: look('Frost stag', '#abcada', LEGENDS.frostStag, {tier: 'epic'}),
 };
 
-// The kings there are to choose from. (The golden one is a prop, see sprites.js.
-// His people wear the usual looks.)
+// The kings there are to choose from. (The golden one is a prop, see sprites.js.)
 export const KINGS = [
     ...Object.keys(COSTUMES).filter(name => COSTUMES[name].royal), 'king',
 ];

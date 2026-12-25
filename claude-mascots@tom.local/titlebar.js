@@ -17,7 +17,7 @@ import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
 import St from 'gi://St';
 
-import {HEIGHT, ageFor, cutOf, drawLife, drawPlace, homeOf, isLively, paceOf, paintsAll} from './places.js';
+import {HEIGHT, ageFor, cutOf, drawLife, drawPlace, homeOf, isBusy, isLively, isRoyal, paceOf, paintsAll} from './places.js';
 import {animated, pictureStep} from './sprites.js';
 
 // Terminals whose title bar has room at the left.
@@ -82,7 +82,8 @@ class TitleBar extends St.Widget {
         this._pose = {frame: 'stand', lift: 0, eyesClosed: false, look: 0, twinkle: false};
         this._step = 0;             // how far what moves in the place has come
         this._beat = -1;
-        // For a place that paints all of it itself (see icarus.js).
+        // For a place that gets going slowly, or paints all of it itself (see
+        // kingplaces.js and icarus.js).
         this._now = {used: 0, time: 0, speed: 0, way: 0};
         this._stillKey = '';
         this._lifeKey = '';
@@ -214,20 +215,22 @@ class TitleBar extends St.Widget {
             spin: tick * (working ? 2.4 : 1),
             busy: working,
         };
-        if (Math.floor(tick / 2) !== this._beat) {
-            this._beat = Math.floor(tick / 2);
-            this._step += paceOf(this._home, working);
-        }
+        const busy = isBusy(this._home, this.mascot.status);
+        const beat = Math.floor(tick / 2);
+        // (Where a king lives it goes in small steps, which look smoother.)
+        if (busy && isRoyal(this._home))
+            this._step++;
+        else if (beat !== this._beat)
+            this._step += paceOf(this._home, busy);
+        this._beat = beat;
+        const speed = this._now.speed + (Number(busy) - this._now.speed) * EASE;
+        this._now.speed = Math.abs(speed - Number(busy)) < 0.02 ? Number(busy) : speed;
+        this._now.way += this._now.speed;
+        this._now.time = tick;
         const all = paintsAll(this._home);
-        if (all) {
-            const speed = this._now.speed + (Number(working) - this._now.speed) * EASE;
-            this._now.speed = Math.abs(speed - Number(working)) < 0.02 ? Number(working) : speed;
-            this._now.way += this._now.speed;
-            this._now.time = tick;
-        }
         const lively = isLively(this._home, this._age);
         const key = all ? `${this._step}` : `${this._pose.frame}/${this._pose.eyesClosed}/${lively ? this._step : ''}` +
-            `/${animated(this.mascot.portrait) ? pictureStep(this.mascot.portrait, tick) : ''}`;
+            `/${animated(this.mascot.portrait) ? pictureStep(this.mascot.portrait, tick, this._pose) : ''}`;
         if (key !== this._lifeKey) {
             this._lifeKey = key;
             this._life.queue_repaint();

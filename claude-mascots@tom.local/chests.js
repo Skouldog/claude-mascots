@@ -69,8 +69,6 @@ export const SKILLS = {
     work: {word: 'Work', says: 'Busy while Claude works, and it hops when Claude needs you', from: 'common'},
     gear: {
         word: 'Gear works, too', says: 'What it wears or holds moves differently while Claude works', from: 'rare',
-        looks: ['banner', 'necroStaff', 'halo', 'samurai', 'frostStag', 'fallenAngel', 'zeus', 'nomad',
-            'windRose', 'stoneWreath', 'sunWheel', 'goldenGates'],
     },
     effect: {word: 'Own effect', says: 'Something about it lives, also at rest', from: 'epic'},
     kill: {

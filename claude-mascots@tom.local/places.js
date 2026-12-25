@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /* The places: where a mascot lives in the title bar of its window (see
- * titlebar.js). A castle, a tree or a camp, and for the legendary looks one of
- * their own (ownplaces.js). The more of your usage limit is used up, the more
- * the place falls apart, and the mascot loses its colour. After a reset all of
- * it is as good as new.
+ * titlebar.js). A castle, a tree or a camp, and for the legendary looks and the
+ * kings one of their own (ownplaces.js, kingplaces.js). The more of your usage
+ * limit is used up, the more the place falls apart, and the mascot loses its
+ * colour. After a reset all of it is as good as new.
  *
  * Every place is drawn for five ages, 0 (new) to 4 (nearly all is used up).
  * It is worked out as a list of pixels of a 100 % screen:
@@ -15,9 +15,10 @@
  */
 import Cairo from 'cairo';
 
-import {OWN_PLACES} from './ownplaces.js';
+import {KING_PLACES} from './kingplaces.js';
+import {OWN_PLACES as LOOK_PLACES} from './ownplaces.js';
 import {within} from './painter.js';
-import {Brush, GROUND, HEIGHT, chance, mix, shade} from './placekit.js';
+import {Brush, GROUND, HEIGHT, Sheet, chance, mix, shade} from './placekit.js';
 import {levelOf} from './levels.js';
 import {BODY, MASCOT_COLORS, bodyLeft, canvasSize, drawSprite} from './sprites.js';
 
@@ -365,30 +366,39 @@ export const PLACES = {
 // The colour of the banner, the tent and the flowers of a chat without one.
 const NO_ACCENT = [0.80, 0.30, 0.28];
 
+// Those that come with what a mascot wears.
+const OWN_PLACES = {...LOOK_PLACES, ...KING_PLACES};
 const placeOf = name => PLACES[name] ?? OWN_PLACES[name];
 
 // Where a mascot lives: a legendary look has a place of its own (see
-// ownplaces.js). All others live where they were put.
+// ownplaces.js), and so has a king for as long as he is one (kingplaces.js).
+// All others live where they were put.
 export function homeOf(design) {
     return OWN_PLACES[design.prop] ? design.prop : design.place;
 }
+
+// Is it the place of a king?
+export const isRoyal = name => Boolean(KING_PLACES[name]);
+
+// Is anybody at work there? While a king waits for his agents, his court is.
+export const isBusy = (name, status) => status === 'working' || (status === 'watching' && isRoyal(name));
 
 // How many steps what moves there does at once: a place of its own hurries
 // while Claude works.
 export const paceOf = (name, working) => working && OWN_PLACES[name] ? 2 : 1;
 
 // Does anything move in it?
-export const isLively = (name, age) => paintsAll(name) || placeOf(name).lively[age];
+export const isLively = (name, age) => paintsAll(name) || isRoyal(name) || placeOf(name).lively[age];
 
 // Does it paint its mascot itself, and go by the exact percentage?
 export const paintsAll = name => Boolean(OWN_PLACES[name]?.life);
 
 /* Which part of a place is seen, if there is only so much room: {from, width},
- * or null if it does not fit. The places of the legendary looks can be cut, as
- * long as all of the mascot is in it, and a bit of the place. (One that has
- * grown with its kills, see levels.js, does not lose its place for that: what
- * reaches out furthest is cut then.) `used`: how much of the limit is used up,
- * in percent. */
+ * or null if it does not fit. The places of the legendary looks and of the kings
+ * can be cut, as long as all of the mascot is in it, and a bit of the place.
+ * (One that has grown with its kills, see levels.js, does not lose its place for
+ * that: what reaches out furthest is cut then.) `used`: how much of the limit is
+ * used up, in percent. */
 const NARROWEST = 48;
 export function cutOf(name, design, room = Infinity, used = 0) {
     const {width, at} = placeOf(name);
@@ -414,24 +424,26 @@ export function cutOf(name, design, room = Infinity, used = 0) {
 // How solid the last columns are where a place is cut.
 const CUT = [0.2, 0.45, 0.75];
 
+const sheet = new Sheet();
+
 // `cut`: see cutOf(). (All of this is painted from its left edge on.)
 function paint(cr, px, name, cut, draw) {
-    const {from, width} = cut ?? {from: 0, width: Infinity};
     const {width: all} = placeOf(name);
+    const {from, width} = cut ?? {from: 0, width: all};
     cr.setAntialias(Cairo.Antialias.NONE);
+    sheet.clear(width);
     const put = (x, y, colour, alpha = 1) => {
         const at = x - from;
-        if (at < 0 || at >= width)
+        if (at < 0 || at >= width || y < 0 || y >= HEIGHT)
             return;
         if (from > 0)
             alpha *= CUT[at] ?? 1;
         if (from + width < all)
             alpha *= CUT[width - 1 - at] ?? 1;
-        cr.setSourceRGBA(...colour, alpha);
-        cr.rectangle(at * px, y * px, px, px);
-        cr.fill();
+        sheet.put(at, y, colour, alpha);
     };
     draw(OWN_PLACES[name] ? new Brush(put, all) : put);
+    sheet.paint(cr, px);
 }
 
 // Paints what stands still in a place. `px`: how big one pixel is, `light`:
@@ -443,25 +455,26 @@ export function drawPlace(cr, px, name, age, accent, {cut = null, light = false,
         : PLACES[name].still(put, age, accent ?? NO_ACCENT, 0));
 }
 
-// Paints what moves in it, by itself.
-export function drawMoves(cr, px, name, age, accent, step, cut = null) {
-    paint(cr, px, name, cut, put => OWN_PLACES[name] ? OWN_PLACES[name].moves(put, age, step)
+// Paints what moves in it, by itself. `busy`: see kingplaces.js.
+export function drawMoves(cr, px, name, age, accent, step, cut = null, busy = 0) {
+    paint(cr, px, name, cut, put => OWN_PLACES[name] ? OWN_PLACES[name].moves(put, age, step, busy)
         : PLACES[name].moves(put, age, accent ?? NO_ACCENT, step));
 }
 
 // Paints what moves in it, and the mascot in front of that. `pose` and
-// `design` are those of drawSprite(). `now`: {used, time, speed, way}, for a
-// place that paints all of it itself (see icarus.js).
+// `design` are those of drawSprite(). `now`: {used, time, speed, way}. `speed`
+// is how busy it is there, the others are for a place that paints all of it
+// itself (see icarus.js).
 export function drawLife(cr, px, name, age, accent, step, pose, design, cut = null, now = {}) {
     if (paintsAll(name)) {
         paint(cr, px, name, cut, b => OWN_PLACES[name].life(b,
             {...now, accent, level: levelOf(design), blood: design.kills ?? 0}));
         return;
     }
-    drawMoves(cr, px, name, age, accent, step, cut);
+    drawMoves(cr, px, name, age, accent, step, cut, now.speed);
     const size = canvasSize(design);
     cr.save();
-    cr.translate((placeOf(name).at - (cut?.from ?? 0) - bodyLeft(design)) * px, (GROUND - BODY.ground) * px);
+    cr.translate((placeOf(name).at - (cut?.from ?? 0) - bodyLeft(design)) * px, (GROUND - BODY.ground - (placeOf(name).up ?? 0)) * px);
     drawSprite(cr, size.width * px, size.height * px, pose,
         {...MASCOT_COLORS, body: BODIES[age]}, design);
     cr.restore();

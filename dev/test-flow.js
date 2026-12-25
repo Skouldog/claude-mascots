@@ -1,4 +1,4 @@
-/* Tests what becomes of those who work for the shadow king (flow.js), and
+/* Tests what becomes of those who work for a king (flow.js, ways.js), and
  * where they stand (row.js), without a screen: a stage that only writes down
  * what it is told, and a clock that is moved by hand.
  *
@@ -10,6 +10,12 @@ import {Flow, TIMES} from '../claude-mascots@tom.local/flow.js';
 import {lineUp, nextTo} from '../claude-mascots@tom.local/row.js';
 import {seats} from '../claude-mascots@tom.local/branch.js';
 import {CRUSH} from '../claude-mascots@tom.local/crush.js';
+import {Sketch} from '../claude-mascots@tom.local/sketch.js';
+import {COURTS} from '../claude-mascots@tom.local/court.js';
+import {withoutBlood} from '../claude-mascots@tom.local/gore.js';
+import {BLOOD} from '../claude-mascots@tom.local/painter.js';
+import {canvasSize} from '../claude-mascots@tom.local/sprites.js';
+import {WAYS} from '../claude-mascots@tom.local/ways.js';
 
 let failed = 0;
 function check(what, wanted, found) {
@@ -20,10 +26,10 @@ function check(what, wanted, found) {
 const between = (what, from, to, found) => check(`${what} (${found.toFixed(2)})`, true, found >= from && found <= to);
 
 // A bar with the king at the left. Everybody who comes stands further right.
-function play({random = Math.random} = {}) {
+function play({random = Math.random, look = undefined} = {}) {
     const told = [];
     let places = 0;
-    const king = {slain: 0, x: 70, there: true, seen: true};
+    const king = {slain: 0, x: 70, there: true, seen: true, look};
     // (While `bar.covered`, whoever comes gets no place.)
     const bar = {covered: false};
     const x = man => (man.x ??= bar.covered ? undefined : 120 + 54 * (places++ % 12));
@@ -32,6 +38,7 @@ function play({random = Math.random} = {}) {
         ready: man => man.lord.seen,
         head: lord => (lord.there ? [lord.x, 8] : null),
         spot: man => (x(man) === undefined ? null : {x: man.x, top: 0, arm: 14}),
+        room: () => ({sides: [27, 27], ends: [0, 760]}),
         seat: raven => [1300 - 16 * (flow.branch.indexOf(raven) + 1), 22],
         branched() {},
     };
@@ -327,67 +334,334 @@ check('and without him it turns round', 'to home', one.where('a'));
 one.settle();
 check('nothing is left', [0, 0], [one.flow.men.length, one.flow.ravens.size]);
 
+// The other kings: one thing flies instead of two ravens, it becomes him, and
+// what is left of him leaves him only when he is dead.
+const others = Object.keys(WAYS).filter(look => !WAYS[look].ravens);
+check('who has a way of his own', 'shadowKing fireKing iceKing moonKing boneKing ravenKing fallenKing king', Object.keys(WAYS).join(' '));
+for (const look of others) {
+    print(`== ${look}`);
+    const {come, die} = WAYS[look];
+    one = play({look});
+    a = one.flow.call('a', one.king);
+    check('nothing is seen of him at first', 'called', a.state);
+    one.wait(0.1);
+    check('one thing leaves, and no raven', ['sends king', 0, true], [one.news(), one.flow.ravens.size, a.wing !== null]);
+    took = 0.1 + one.settle();
+    check('it becomes him, and he is held', 'turns a, whole a, holds a', one.news());
+    between('that takes about two seconds', 1.4, 3.2, took);
+    check('there is no raven on his arm', ['held', 1, 1, 'nowhere'], [a.state, a.grown, a.bound, one.where('a')]);
+    one.wait(600);
+    check('nothing else happens while he works', ['', false], [one.news(), one.flow.busy]);
+
+    one.flow.finish(a);
+    check('finished: his place is kept, and what is left is still in him', ['him', 'a'], [one.where('a'), one.flow.branch.map(raven => raven.id).join()]);
+    one.wait(die.bursts + 0.05);
+    check('he dies', 'dies a, bursts a', one.news());
+    one.wait(die.leaves - die.bursts - 0.1);
+    check('it does not leave him before that', 'him', one.where('a'));
+    one.wait(0.12);
+    check('and then it does', 'to branch', one.where('a'));
+    check('the others do not move up yet', 'dies', one.states());
+    one.settle();
+    check('nothing is left of him, and it is there', 'gone a, lands a', one.news());
+    one.wait(3600);
+    check('there it stays', ['branch', false], [one.where('a'), one.flow.busy]);
+    b = one.flow.call('a', one.king);
+    one.wait(0.1);
+    check('new work: it comes back itself', ['', 'nowhere', 0, 'back'], [one.news(), one.where('a'), one.flow.branch.length, b.wing.kind]);
+    one.settle();
+    check('and is him again', ['turns a, whole a, holds a', 'held'], [one.news(), b.state]);
+    one.flow.finish(b);
+    one.settle();
+    one.news();
+    one.flow.dismiss('a');
+    one.wait(0.1);
+    check('you send it home', [0, 1], [one.flow.branch.length, one.flow.ravens.size]);
+    one.settle();
+    check('and it is there, and nothing is left', ['greets a', 0, false], [one.news(), one.flow.ravens.size, one.flow.busy]);
+
+    // Fast coming and going.
+    a = one.flow.call('a', one.king);
+    one.flow.finish(a, {stays: false});
+    one.settle();
+    check('gone before anything left: nobody has seen anything', 'gone a', one.news());
+    a = one.flow.call('a', one.king);
+    one.flow.finish(a);
+    one.settle();
+    check('the same, but finished: it flies to its place', ['gone a, lands a', 'branch'], [one.news(), one.where('a')]);
+    a = one.flow.call('a', one.king);
+    one.wait(0.4);
+    one.flow.finish(a);
+    one.settle();
+    check('finished on the way: he arises first, then he dies',
+        ['turns a, whole a, holds a, dies a, bursts a, gone a', 'branch'], [one.news().replace(', lands a', ''), one.where('a')]);
+    a = one.flow.call('a', one.king);
+    one.settle();
+    one.news();
+    one.flow.finish(a, {stays: false});
+    check('one who only looked something up has no place there', 0, one.flow.branch.length);
+    one.settle();
+    check('he dies like the others, and it goes home', ['dies a, bursts a, gone a', 0], [one.news().replace(', greets a', ''), one.flow.ravens.size]);
+    a = one.flow.call('a', one.king);
+    one.settle();
+    one.flow.finish(a);
+    one.wait(0.4);
+    one.flow.dismiss('a');
+    check('sent home while he dies: it keeps no place', 0, one.flow.branch.length);
+    b = one.flow.call('a', one.king);
+    one.settle();
+    check('and new work: one dies, the other one arises', ['held', 0], [one.states(), one.flow.ravens.size]);
+    one.news();
+    one.flow.finish(b);
+    one.wait(die.leaves + 0.2);
+    one.flow.dismiss('a');
+    c = one.flow.call('a', one.king);
+    one.settle();
+    check('new work while it is on its way: it gets there, and comes back', ['held', 0, 0], [one.states(), one.flow.ravens.size, one.flow.branch.length]);
+    one.flow.finish(c, {quiet: true});
+    check('no animations: all at once', ['branch', 0, false], [one.where('a'), one.flow.men.length, one.flow.busy]);
+    one.flow.call('a', one.king, {quiet: true});
+    check('and new work, too', ['nowhere', 'held', 0], [one.where('a'), one.states(), one.flow.branch.length]);
+
+    // Many of them.
+    one = play({look});
+    const men = Array.from({length: 12}, (_, i) => one.flow.call(`${i}`, one.king));
+    between('twelve called together are all held soon', 2, 5.6, one.settle());
+    one.news();
+    men.forEach(man => one.flow.finish(man));
+    between('and are all gone soon, when they are finished together', 3, 8, one.settle());
+    check('what is left of them waits, the oldest first', men.map(man => `${man.id} branch`).join(), one.flow.branch.map(raven => `${raven.id} ${raven.at}`).join());
+    // The computer had no time for hours.
+    men.forEach(man => one.flow.call(man.id, one.king));
+    one.wait(20000, 20000);
+    check('a long break: all of it has happened', [12, 0, false], [one.flow.men.filter(man => man.state === 'held').length, one.flow.ravens.size, one.flow.busy]);
+    one = play({look});
+    one.bar.covered = true;
+    a = one.flow.call('a', one.king, {quiet: true});
+    one.flow.finish(a);
+    check('finished without a place: it is there at once', ['gone a', 'branch', false], [one.news(), one.where('a'), one.flow.busy]);
+    a = one.flow.call('b', one.king, {quiet: true});
+    one.flow.drop(a);
+    check('without a king: nothing is left', [0, 'nowhere'], [one.flow.men.length, one.where('b')]);
+    check('it dies as long as it is to be seen', true, die.leaves < die.free && die.free <= die.seconds && come.whole < come.seconds);
+}
+
+print('== a king puts on something else');
+for (const [from, to] of [['shadowKing', 'fireKing'], ['iceKing', 'boneKing'], ['king', 'shadowKing']]) {
+    // Those who are held, and those who wait.
+    one = play({look: from});
+    a = one.flow.call('a', one.king);
+    b = one.flow.call('b', one.king);
+    one.settle();
+    one.flow.finish(b);
+    one.settle();
+    one.king.look = to;
+    one.flow.follow();
+    check(`${from}, now ${to}: what waits is there in the other way`, ['branch', true], [one.where('b'), one.flow.ravens.get('b').way === WAYS[to]]);
+    one.settle();
+    check('and he is held in the other way', ['held', true, 1], [a.state, a.way === WAYS[to], a.grown]);
+    check('with a raven, if it is the shadow king', to === 'shadowKing' ? 'arm' : 'nowhere', one.where('a'));
+    check('nobody else is there', [1, to === 'shadowKing' ? 2 : 1, 1], [one.flow.men.length, one.flow.ravens.size, one.flow.branch.length]);
+    // One who is just called, one on the way, one who arises, one who dies.
+    for (const [what, seconds] of [['called', 0], ['on the way', 0.4], ['arising', 1.5]]) {
+        one = play({look: from});
+        a = one.flow.call('a', one.king);
+        one.wait(seconds);
+        one.king.look = to;
+        one.flow.follow();
+        one.settle();
+        check(`one who is ${what}: held in the other way`, ['held', true], [a.state, a.way === WAYS[to]]);
+        one.flow.finish(a);
+        one.settle();
+        check('and he dies in it', ['', 'branch', true], [one.states(), one.where('a'), one.flow.ravens.get('a').way === WAYS[to]]);
+    }
+    for (const seconds of [0.1, 0.6, 1.2, 2]) {
+        one = play({look: from});
+        a = one.flow.call('a', one.king);
+        one.settle();
+        one.flow.finish(a);
+        one.wait(seconds);
+        one.king.look = to;
+        one.flow.follow();
+        check(`one who dies since ${seconds} s goes on as he began`, true, a.way === WAYS[from]);
+        one.settle();
+        check('and what is left of him waits in the other way', ['branch', true, 0], [one.where('a'), one.flow.ravens.get('a').way === WAYS[to], one.flow.men.length]);
+        one.flow.dismiss('a');
+        one.settle();
+        check('until you send it home', 0, one.flow.ravens.size);
+    }
+}
+one = play({look: 'shadowKing'});
+a = one.flow.call('a', one.king);
+one.flow.call('b', one.king);
+one.settle();
+one.flow.finish(a);
+one.settle();
+one.news();
+one.king.look = 'ravenKing';
+one.flow.follow({quiet: true});
+check('no animations: at once', [false, 1, 'branch', 'nowhere'], [one.flow.busy, one.flow.ravens.size, one.where('a'), one.where('b')]);
+one.king.look = 'shadowKing';
+one.flow.follow({quiet: true});
+check('and back', [false, 2, 'branch', 'arm'], [one.flow.busy, one.flow.ravens.size, one.where('a'), one.where('b')]);
+
 print('== whatever happens, in any order');
 let seed = 11;
 const dice = () => (seed = seed * 16807 % 2147483647) / 2147483647;
 let trouble = '';
-for (let round = 0; round < 40 && !trouble; round++) {
-    one = play({random: dice});
-    const men = new Map();      // id -> the man who lives
-    for (let i = 0; i < 250 && !trouble; i++) {
-        const id = `${Math.floor(dice() * 12)}`;
-        const man = men.get(id);
-        const what = dice();
-        if (what < 0.35 && !man) {
-            men.set(id, dice() < 0.8 ? one.flow.call(id, one.king, {quiet: dice() < 0.1}) : one.flow.adopt(id, one.king));
-        } else if (what < 0.65 && man) {
-            one.flow.finish(man, {stays: dice() < 0.7, quiet: dice() < 0.1});
-            men.delete(id);
-        } else if (what < 0.8) {
-            one.flow.dismiss(id, {quiet: dice() < 0.1});
-        } else if (what < 0.84 && man) {
-            one.flow.drop(man, {keeps: dice() < 0.5});
-            men.delete(id);
-        } else if (what < 0.87) {
-            one.king.there = dice() < 0.7;
-        } else if (what < 0.92 && man?.state === 'held') {
-            man.leaving = !man.leaving;
-        } else if (what < 0.95) {
-            one.bar.covered = !one.bar.covered;
+// (First only with the shadow king, then with all of them: he puts on something
+// else all the time.)
+for (const mixed of [false, true]) {
+    const looks = Object.keys(WAYS);
+    for (let round = 0; round < (mixed ? 80 : 40) && !trouble; round++) {
+        one = play({random: dice, look: mixed ? looks[round % looks.length] : undefined});
+        const men = new Map();      // id -> the man who lives
+        for (let i = 0; i < 250 && !trouble; i++) {
+            const id = `${Math.floor(dice() * 12)}`;
+            const man = men.get(id);
+            const what = dice();
+            if (what < 0.35 && !man) {
+                men.set(id, dice() < 0.8 ? one.flow.call(id, one.king, {quiet: dice() < 0.1}) : one.flow.adopt(id, one.king));
+            } else if (what < 0.65 && man) {
+                one.flow.finish(man, {stays: dice() < 0.7, quiet: dice() < 0.1});
+                men.delete(id);
+            } else if (what < 0.8) {
+                one.flow.dismiss(id, {quiet: dice() < 0.1});
+            } else if (what < 0.84 && man) {
+                one.flow.drop(man, {keeps: dice() < 0.5});
+                men.delete(id);
+            } else if (what < 0.87) {
+                one.king.there = dice() < 0.7;
+            } else if (what < 0.92 && man?.state === 'held' && man.way.ravens) {
+                man.leaving = !man.leaving;
+            } else if (what < 0.95) {
+                one.bar.covered = !one.bar.covered;
+            } else if (mixed) {
+                one.king.look = looks[Math.floor(dice() * looks.length)];
+                one.flow.follow({quiet: dice() < 0.1});
+            }
+            one.wait(dice() * (dice() < 0.1 ? 4 : 0.4), 1 / 30);
+            const {flow} = one;
+            if (new Set(flow.branch).size !== flow.branch.length)
+                trouble = 'a raven sits there twice';
+            for (const raven of flow.branch) {
+                if (flow.ravens.get(raven.id) !== raven)
+                    trouble = 'a raven on the branch that is not there';
+            }
+            for (const raven of flow.ravens.values()) {
+                if (![raven.x, raven.y, ...raven.wing ? raven.wing.to : []].every(Number.isFinite))
+                    trouble = 'a raven that is nowhere';
+                if (['arm', 'him'].includes(raven.at) && !flow.men.includes(raven.man))
+                    trouble = `a raven on nobody (${raven.at})`;
+                if (raven.at === 'branch' && raven.way !== WAYS[one.king.look ?? 'shadowKing'])
+                    trouble = 'a raven that waits in the way of another king';
+            }
+            for (const [key, living] of men) {
+                if (!flow.men.includes(living) || living.over)
+                    trouble = `${key} is lost`;
+                if (living.state === 'held' && living.way !== WAYS[one.king.look ?? 'shadowKing'])
+                    trouble = `${key} is held in the way of another king`;
+            }
         }
-        one.wait(dice() * (dice() < 0.1 ? 4 : 0.4), 1 / 30);
-        const {flow} = one;
-        if (new Set(flow.branch).size !== flow.branch.length)
-            trouble = 'a raven sits there twice';
-        for (const raven of flow.branch) {
-            if (flow.ravens.get(raven.id) !== raven)
-                trouble = 'a raven on the branch that is not there';
-        }
-        for (const raven of flow.ravens.values()) {
-            if (![raven.x, raven.y, ...raven.wing ? raven.wing.to : []].every(Number.isFinite))
-                trouble = 'a raven that is nowhere';
-            if (raven.at === 'arm' && !flow.men.includes(raven.man))
-                trouble = 'a raven on nobody';
-        }
-        for (const [key, living] of men) {
-            if (!flow.men.includes(living) || living.over)
-                trouble = `${key} is lost`;
+        one.flow.men.forEach(man => (man.leaving = false));
+        one.bar.covered = false;
+        one.settle(120);
+        if (one.flow.busy)
+            trouble ||= 'it never ends';
+        if (one.flow.men.length !== men.size)
+            trouble ||= `${one.flow.men.length} are left instead of ${men.size}`;
+        if ([...one.flow.ravens.values()].some(raven => raven.at !== 'arm' && raven.at !== 'branch'))
+            trouble ||= 'a raven that never got there';
+        for (const news of ['bursts', 'gone']) {
+            const all = one.told.filter(({what}) => what === news).map(({one: man}) => man);
+            if (new Set(all).size !== all.length)
+                trouble ||= `${news} twice`;
         }
     }
-    one.flow.men.forEach(man => (man.leaving = false));
-    one.bar.covered = false;
-    one.settle(120);
-    if (one.flow.busy)
-        trouble ||= 'it never ends';
-    if (one.flow.men.length !== men.size)
-        trouble ||= `${one.flow.men.length} are left instead of ${men.size}`;
-    for (const news of ['bursts', 'gone']) {
-        const all = one.told.filter(({what}) => what === news).map(({one: man}) => man);
-        if (new Set(all).size !== all.length)
-            trouble ||= `${news} twice`;
-    }
+    check(mixed ? '20 000 things in any order, with all kings' : '10 000 things in any order', '', trouble);
 }
-check('10 000 things in any order', '', trouble);
+
+print('== what is to be seen of the other kings');
+const calm = {frame: 'workA', lift: 0, look: 0, eyesClosed: false, time: 5, spin: 5, busy: true, held: true, freed: 0, grown: 1, bound: 1, gore: 0};
+for (const look of others) {
+    const way = WAYS[look];
+    let wrong = '';
+    const sketch = new Sketch();
+    // Draws all of it, and says how far it reached. `shows`: [from, to], there is
+    // something to be seen all that time.
+    const film = (what, seconds, draw, shows = null) => {
+        let [from, to] = [Infinity, -Infinity];
+        for (let s = 0; s < seconds; s += 0.07) {
+            sketch.draw(dot => draw((colour, x, y, w = 1, h = 1, alpha = 1) => {
+                if (!Array.isArray(colour) || ![...colour, x, y, w, h, alpha].every(Number.isFinite))
+                    wrong ||= `${what} at ${s.toFixed(2)}: ${colour} ${x} ${y} ${w} ${h} ${alpha}`;
+                dot(colour, x, y, w, h, alpha);
+            }, s));
+            if (shows && s >= shows[0] && s < shows[1] && sketch.from > sketch.to)
+                wrong ||= `${what} at ${s.toFixed(2)}: nothing is to be seen`;
+            [from, to] = [Math.min(from, sketch.from), Math.max(to, sketch.to)];
+        }
+        return [from, to];
+    };
+    check(`${look}: somebody works for him`, true, COURTS[look].length > 0);
+    for (const prop of COURTS[look]) {
+        const design = {prop, accent: null};
+        for (const side of [1, -1]) {
+            const come = way.makeCome({design, seed: 7, way: side});
+            const [from, to] = film(`${prop} comes`, way.come.seconds, (dot, s) => way.drawCome(dot, come, s), [0.1, way.come.whole]);
+            const most = way.spreads ? 70 : 40;
+            if (from < -most || to > 24 + most)
+                wrong ||= `${prop} comes: from ${from} to ${to}`;
+            if (!way.spreads)
+                continue;
+            // (With others close to him it stays closer.)
+            const close = way.makeCome({design, seed: 7, way: side, room: {sides: [24, 24], ends: [0, 760]}});
+            const [low, high] = film(`${prop} comes, with little room`, way.come.seconds, (dot, s) => way.drawCome(dot, close, s), [0.1, way.come.whole]);
+            if (low < from + 15 || high > to - 15)
+                wrong ||= `${prop} comes with little room: from ${low} to ${high}, and not only from ${from} to ${to}`;
+        }
+        for (const gore of [1, 5]) {
+            const death = way.makeDeath({design, pose: {...calm, gore}, gore, seed: 7});
+            const [from, to] = film(`${prop} dies`, way.die.seconds, (dot, s) => way.drawDeath(dot, death, s), [0, way.die.bursts]);
+            if (from < -100 || to > 124)
+                wrong ||= `${prop} dies: from ${from} to ${to}`;
+        }
+        // Mascots do not bleed (that is a setting): there is no drop of blood.
+        const red = new Set(BLOOD.map(colour => colour.map(Math.fround).join()));
+        const dry = withoutBlood(() => way.makeDeath({design, pose: calm, gore: 1, seed: 7}));
+        for (let s = 0; s < way.die.seconds; s += 0.07) {
+            sketch.draw(dot => withoutBlood(() => way.drawDeath(dot, dry, s)));
+            if (sketch.colours().some(colour => red.has(colour)))
+                wrong ||= `${prop} bleeds at ${s.toFixed(2)}`;
+        }
+        // (Two ravens that pull at him take the most room.)
+        if (canvasSize(design).width > 58)
+            wrong ||= `${prop} is too wide`;
+    }
+    for (const [kind, from, to] of [['sent', [80, 8], [400, 25]], ['moves', [400, 14], [1300, way.seatY]], ['back', [1300, way.seatY], [200, 25]], ['home', [1300, way.seatY], [80, 8]]]) {
+        const flight = way.plan(from, to, kind, {seed: 3, base: null});
+        film(kind, flight.lands, (dot, s) => way.draw(dot, flight, s), [0.05, flight.lands]);
+        if (!(flight.lands > 0.4 && flight.lands < 3.5))
+            wrong ||= `${kind} takes ${flight.lands} s`;
+        if (way.spreads && kind === 'sent') {
+            const [, far] = film('it comes from behind the clock', flight.lands, (dot, s) => way.draw(dot, {...flight, room: {sides: [40, 40], ends: [0, 430]}}, s));
+            if (far > 430)
+                wrong ||= `${kind} gets over the clock: to ${far}`;
+        }
+    }
+    for (const count of [1, 6, 7, 30]) {
+        const {list: all, reach: far, width} = way.place.seats(count, Array(count).fill(count > 6 ? 0 : 30));
+        const [from, to] = film(`${count} wait`, 1, dot => way.drawPlace(dot, far, {list: all, gore: 5}), [0, 1]);
+        const signs = film('a sign', 3, (dot, s) => way.drawSign(dot, all.at(-1).x, {t: s, age: s, seed: 3, gore: 5, base: null}), [0.1, 3]);
+        if (from < -width - 14 || to > 14 || signs[0] < -width - 14)
+            wrong ||= `${count} of them: from ${from} to ${to}, a sign from ${signs[0]}, instead of ${-width}`;
+        if (count > way.place.row && width > way.place.full(count))
+            wrong ||= `${count} of them need ${width}`;
+        if (all.some((seat, i) => i && seat.x >= all[i - 1].x))
+            wrong ||= `${count} of them are not next to each other`;
+    }
+    check('everything is to be seen, and where it belongs', '', wrong);
+}
 
 print('== where they stand');
 const man = (at = null, more = {}) => ({width: 50, left: 13, name: 0, man: true, dies: false, at, ...more});

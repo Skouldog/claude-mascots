@@ -34,9 +34,9 @@ const mirror = x => 23 - x;
  */
 const LONG = 24;
 const DOES = {A: 'workA', B: 'workB', a: 'walkA', b: 'walkB', s: 'stand', d: 'loaf'};
-const beat = c => c.step % LONG;
-const fights = c => Boolean(c.pose.fights);
-const captive = ({fight, ...costume}) => ({
+export const beat = c => c.step % LONG;
+export const fights = c => Boolean(c.pose.fights);
+export const captive = ({fight, ...costume}) => ({
     hops: 0.35, rests: 2,
     acts(pose) {
         // (It also walks, and calls for you: then it does what all do.)
@@ -66,7 +66,7 @@ function bits(c, colours, {from, at: [x, y], way = 0, count = 6, lasts = 6, fast
     }
 }
 // It is still held, at least a little.
-const held = c => c.loose < 1;
+export const held = c => c.loose < 1;
 // Paints a sheet; when it comes loose, that falls apart.
 function paint(c, sheet, ink, to = 'ground', far = 8) {
     if (held(c))

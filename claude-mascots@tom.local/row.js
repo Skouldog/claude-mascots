@@ -5,9 +5,9 @@
  * it knows how a mascot looks.
  */
 
-// Vines that hold the people of the shadow king may reach into each other
-// this far, if there is no other way to find room for all of them.
-const CLOSE = 42;
+// What holds the people of a king may reach into each other, if there is no
+// other way to find room for all of them, until so much of each is left.
+const BARE = 8;
 // And one who comes while others die gets so much room, at least.
 const LEAST = 24;
 
@@ -17,7 +17,8 @@ const LEAST = 24;
  *   row    [{width, left, name, man, dies, at}], from left to right:
  *            left   how far his body is from the left edge of his picture
  *            name   the room that his name takes next to him
- *            man    true for one in vines (the others are never moved closer)
+ *            man    true for one who is held by something (the others are
+ *                   never moved closer)
  *            dies   true for one who is finished
  *            at     where his body begins now, or null if he has no place yet
  *   pad    the room between two of them
@@ -26,26 +27,26 @@ const LEAST = 24;
  * Returns {at: where the body of each of them begins, width: of all of it}.
  */
 export function lineUp(row, {pad, room, px = 1}) {
+    const lessOf = (one, tight) => (one.man ? Math.min(tight, Math.max(0, one.width - BARE * px)) : 0);
     const place = (list, from, tight) => {
         let x = from;
         return list.map(one => {
-            const less = one.man ? tight : 0;
+            const less = lessOf(one, tight);
             const at = Math.round(x + one.left - less / 2);
             x += one.width + one.name + pad - less;
             return at;
         });
     };
-    const wide = list => list.reduce((sum, one) => sum + one.width + one.name + pad, 0);
-    // How much closer those in vines have to stand, so that all find room.
+    const wide = (list, tight = 0) => list.reduce((sum, one) => sum + one.width + one.name + pad - lessOf(one, tight), 0);
+    // How much closer those who are held have to stand, so that all find room.
     const squeeze = (list, short, most) => {
         const men = list.filter(one => one.man).length;
         return men && short > 0 ? Math.min(most, short / men) : 0;
     };
 
     if (!row.some(one => one.dies)) {
-        const tight = squeeze(row, pad + wide(row) - room, CLOSE * px);
-        const men = row.filter(one => one.man).length;
-        return {at: place(row, pad, tight), width: row.length ? pad + wide(row) - tight * men : 0};
+        const tight = squeeze(row, pad + wide(row) - room, Infinity);
+        return {at: place(row, pad, tight), width: row.length ? pad + wide(row, tight) : 0};
     }
 
     const fresh = row.filter(one => one.at === null);
@@ -54,7 +55,7 @@ export function lineUp(row, {pad, room, px = 1}) {
     const men = fresh.filter(one => one.man);
     const least = Math.min(...men.map(one => one.width + pad)) - LEAST * px;
     const tight = squeeze(fresh, end + wide(fresh) - room, Math.max(0, least));
-    const takes = wide(fresh) - tight * men.length;
+    const takes = wide(fresh, tight);
     // (Not even that is enough: then they stand in front of the last ones.)
     const from = fresh.length ? Math.max(pad, Math.min(end, room - takes)) : end;
     const places = place(fresh, from, tight);

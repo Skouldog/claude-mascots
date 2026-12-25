@@ -1,8 +1,8 @@
 #!/bin/bash
-# Tests what the shadow king does with his people, in the hidden test desktop
-# (see test-desktop.sh), which is restarted for that: from the notes of the
-# chats and agents to the mascots, the ravens and the branch. What happens when
-# is tested without a screen, and faster, by test-flow.js.
+# Tests what the shadow king and the other kings do with their people, in the
+# hidden test desktop (see test-desktop.sh), which is restarted for that: from
+# the notes of the chats and agents to the mascots, the ravens and the branch.
+# What happens when is tested without a screen, and faster, by test-flow.js.
 #
 #   dev/test-shadow.sh         prints PASS or FAIL for every check
 #   dev/test-shadow.sh -k      keeps the test desktop running afterwards
@@ -51,6 +51,23 @@ probe='globalThis.S = {
     },
     get blood() {
         return [...this.e._mascots.values()].map(m => this.id(m) + " " + (m.design.kills ?? 0) + (m.man ? "/" + m.gore : "")).join(", ");
+    },
+    // Is everybody in the bar, and everything that waits at its right end?
+    get inPlace() {
+        const {e} = this, {edge} = e._shadows;
+        return [...e._mascots.values()].every(m => m.visible && m.absX >= 0 && m.absX < T.Main.panel.width / 2) &&
+            e._flow.branch.every(r => r.x < edge && r.x > edge - 220 && e._shadows.perches.get(r).visible);
+    },
+    // Do all at the left have the room that their pictures and their names take?
+    get roomy() {
+        const {_home: list} = this.e;
+        return list.every((m, i) => Boolean(m.tag) === m.tagRoom > 0 && (!list[i + 1] || list[i + 1].leftEdge >= m.rightEdge + m.tagRoom));
+    },
+    // Who lives in the title bar, and where; and who has the soft box in the bar.
+    get place() {
+        const name = m => m.sessions.map(s => s.id).join(" ");
+        return [...this.e._titleBars.values()].map(b => `${name(b.mascot)} in ${b._home}${b.visible ? "" : ", hidden"}`).join(", ") +
+            " / " + [...this.e._mascots.values()].filter(m => m.active).map(name).join(", ");
     },
     // How many deaths count for the king, and for the one that is called rose.
     get felled() { return ["king", "rose"].map(id => this.m(id)?.design.felled ?? 0).join(" "); },
@@ -133,6 +150,16 @@ frames() {
     js 'S.frames = 0; S.counts ??= global.stage.connect("after-update", () => S.frames++); 1' > /dev/null
     sleep 3
     js 'S.frames < 15 ? "hardly ever" : `${S.frames} times`'
+}
+# And whether any of the pictures in the bar is painted meanwhile.
+painted() {
+    js '{
+        S.paints = 0;
+        const areas = actor => [...actor instanceof T.St.DrawingArea ? [actor] : [], ...actor.get_children().flatMap(areas)];
+        S.areas = areas(S.e._layer).map(area => [area, area.connect("repaint", () => S.paints++)]);
+    } 1' > /dev/null
+    sleep 1.5
+    js 'S.areas.filter(([area]) => S.e._layer.contains(area)).forEach(([area, id]) => area.disconnect(id)); S.paints'
 }
 # Take a mascot with the mouse and pull it X, Y pixels away: hold ID X Y
 hold() {
@@ -353,34 +380,34 @@ agent king b working "Two"
 settle
 agent king b done "Two"
 settle
-set_ king-look "'fireKing'"
+set_ king-look "'moonKing'"
 settle
-check "the fire king has them as he always had" "left king a+, right b" "$(who)"
-check "nobody has burst for that" "king 0, a 1, b 0" "$(js 'S.blood')"
+check "the moon king has them in his own way" "left king a:held, branch b" "$(who)"
+check "nobody has burst for that" "king 0, a 1/1" "$(js 'S.blood')"
 set_ king-look "'shadowKing'"
 sleep 0.3
-check "back: the vines take the one at work" "left king a:grows+, branch b" "$(who)"
+check "back: the vines take the one at work, and a raven comes to it" "left king a:grows, branch b, air a>arm" "$(who)"
 settle
 check "and hold him" "left king a:held+, branch b" "$(who)"
 js 'S.e._chooseCostume(S.m("king"), "moonKing"); 1' > /dev/null
 settle
-check "chosen in his menu" "left king a+, right b" "$(who)"
+check "chosen in his menu" "left king a:held, branch b" "$(who)"
 note other working
 settle
 agent other x working "Else"
 settle
-check "two kings, each with a way of his own" "left king a+ other other.x:held+, right b" "$(who)"
+check "two kings, each with a way of his own" "left king a:held other other.x:held+, branch b" "$(who)"
 agent other x done "Else"
 agent king a done "One"
 settle
-check "and with their finished agents" "left king other, right b a, branch other.x" "$(who)"
+check "and with their finished agents" "left king other, branch b a other.x" "$(js 'S.who.replace("other.x a", "a other.x")')"
 js 'S.e._chooseCostume(S.m("king"), "shadowKing"); 1' > /dev/null
 settle
-check "two shadow kings, one branch" "left king other, branch other.x a b" "$(js 'S.who.replace("b a", "a b")')"
+check "two shadow kings, one branch" "left king other, branch b a other.x" "$(js 'S.who.replace("other.x a", "a other.x")')"
 agent king z working "Mine"
 agent other y working "Yours"
 settle
-check "everyone stands next to his own king" "left king z:held+ other other.y:held+, branch other.x a b" "$(js 'S.who.replace("b a", "a b")')"
+check "everyone stands next to his own king" "left king z:held+ other other.y:held+, branch b a other.x" "$(js 'S.who.replace("other.x a", "a other.x")')"
 note king gone
 settle
 check "one of them goes" "left other other.y:held+, branch other.x" "$(who)"
@@ -555,11 +582,13 @@ agent king c working "Three"
 sleep 1.5
 check "they are called" "left king a:held+ b:called c:called" "$(who)"
 check "nothing is drawn as long as nobody can see it" "hardly ever" "$(frames)"
+check "and no picture is painted" "yes, 0" "$(js 'S.e._layer.mapped ? "it is seen" : "yes"'), $(painted)"
 agent king b done "Two"
 sleep 1
 uncover
 settle
 check "then it goes on" "left king a:held+ c:held+, branch b" "$(who)"
+check "and each of them has room" true "$(js 'S.roomy')"
 cover
 js 'S.e.disable(); S.e.enable(); 1' > /dev/null
 sleep 1
@@ -609,7 +638,9 @@ shorter() {
         "$was, $(who | sed 's/.*right/right/'), $(js '`${S.e._dying.size} ${S.e._effects.size}, ${[...S.e._mascots.values()].every(m => m.visible && m.opacity === 255 && m.absX < T.Main.panel.width) ? "all there" : "not all there"}`')"
 }
 set_ fate false
+wide=
 if width 1; then
+    wide=yes
     shorter "somebody is shot" 'S.m("three")' null
     shorter "/clear: the next one gets his place" 'S.m("three")' null clear
     shorter "somebody is struck" null 'S.m("two")'
@@ -660,34 +691,233 @@ check "and clicks arrive again" "0 nobody, 1 click" "$(free)"
 settle
 check "and it is there" "left king third, branch a" "$(who)"
 
-echo "== whatever comes, in any order"
+# The others do it in another way (see ways.js), but with the same steps.
+for look in fireKing iceKing moonKing boneKing ravenKing fallenKing king; do
+    echo "== $look"
+    set_ king-look "'$look'"
+    fresh
+    agent king a working "One"
+    agent king b working "Two"
+    for _ in $(seq 1 100); do
+        found=$(js '(f => `${f.men.filter(m => m.wing).map(m => S.id(m.body))}, ${f.ravens.size}`)(S.e._flow)')
+        [ "$found" = ", 0" ] || break
+    done
+    check "something flies to the first one, and it is no raven" "a, 0" "$found"
+    settle
+    check "they are held, without ravens" "left king a:held b:held" "$(who)"
+    check "their names" "One, Two" "$(js 'S.names()')"
+    agent king a waiting "One"
+    settle
+    check "one needs you" "left king b:held, right a:held" "$(who)"
+    agent king a working "One"
+    settle
+    check "and is back at work" "left king b:held a:held" "$(who)"
+    agent king a done "One"
+    sleep 0.7
+    check "finished: his place is kept at once, with his name" "branch a / Two, ✓ One" "$(who | sed 's/.*branch/branch/') / $(js 'S.names()')"
+    settle
+    check "what is left of him is there" "left king b:held, branch a" "$(who)"
+    check "blood on the one next to him" "king 0, b 1/1" "$(js 'S.blood')"
+    check "it can be seen, and clicked" "true true" "$(js '(r => `${S.e._shadows._birds.get(r).visible} ${S.perch("a").visible}`)(S.e._flow.branch[0])')"
+    agent king a working "One"
+    settle
+    check "new work: he is there again" "left king b:held a:held" "$(who)"
+    agent king a done "One"
+    settle
+    js 'S.e.disable(); S.e.enable(); 1' > /dev/null
+    sleep 0.6
+    check "after the lock screen all is as it was" "left king b:held, branch a / false" "$(who) / $(js 'S.e._flow.busy')"
+    cover
+    check "nothing is drawn under a window" "false, hardly ever, 0" "$(js 'S.e._layer.mapped'), $(frames), $(painted)"
+    agent king c done "Three"
+    agent king b done "Two"
+    sleep 1
+    uncover
+    settle
+    check "but it is when the bar is back" "yes" "$([ "$(painted)" -gt 10 ] && echo yes)"
+    check "and then it goes on" "left king, branch a c b" "$(js 'S.who.replace("a b c", "a c b")')"
+    js 'S.e._openWindow(S.perch("a")); 1' > /dev/null
+    settle
+    check "you have seen one of them" "left king, branch c b" "$(js 'S.who.replace("b c", "c b")')"
+    menu 'S.m("king")' 'Send 2 finished agents home' > /dev/null
+    settle
+    check "and now all of them" "left king" "$(who)"
+    set_ explode false
+    agent king d working "Four"
+    settle
+    agent king d done "Four"
+    settle
+    check "without blood it goes the same way" "left king, branch d" "$(who)"
+    set_ explode true
+    for i in 1 2 3 4 5 6 7 8; do agent king $i working "Job$i"; done
+    settle
+    for i in 1 2 3 4 5 6 7; do agent king $i done "Job$i"; done
+    settle
+    check "many of them: only their number" "left king 8:held, 8, ✓ 8" "$(js 'S.who.replace(/, branch.*/, "") + `, ${S.e._flow.branch.length}, ${S.e._shadows.count.text}`')"
+    chat w1 working
+    settle
+    note w1 working SessionStart "$HOME/Example" "" bg 0 clear 0 king
+    settle
+    check "/clear in a chat that he started: another one is there" "left king 8:held w1:held" "$(js 'S.who.replace(/, branch.*/, "")')"
+
+    fresh
+    js 'T.St.Settings.get().inhibit_animations(); 1' > /dev/null
+    agent king a working "One"
+    agent king b working "Two"
+    sleep 0.5
+    check "no animations: they are there at once" "left king a:held b:held / false" "$(who) / $(js 'S.e._flow.busy')"
+    agent king a done "One"
+    sleep 0.5
+    check "and dead at once" "left king b:held, branch a / false" "$(who) / $(js 'S.e._flow.busy')"
+    js 'T.St.Settings.get().uninhibit_animations(); 1' > /dev/null
+    [ -n "$wide" ] || continue
+    # (While one comes, one dies and one waits.)
+    agent king b done "Two"
+    agent king c working "Three"
+    sleep 1
+    width 1
+    settle
+    check "the bar gets longer: they are where they belong" "left king c:held, branch a b / true" "$(js 'S.who.replace("b a", "a b")') / $(js 'S.inPlace')"
+    agent king c done "Three"
+    agent king d working "Four"
+    sleep 1
+    width "${MASCOTS_TEST_SCALE:-2}"
+    settle
+    check "and when it gets shorter" "left king d:held, branch a b c / true" "$(js 'S.who.replace("b a", "a b")') / $(js 'S.inPlace')"
+done
+
+echo "== two kings, each with a way of his own"
+set_ king-look "'shadowKing'"
 fresh
-RANDOM=7
-for _ in $(seq 1 90); do
-    i=$((RANDOM % 7))
-    case $((RANDOM % 6)) in
-    0 | 1) agent king $i working "Job$i" ;;
-    2 | 3) agent king $i done "Job$i" ;;
-    4) agent king $i waiting "Job$i" ;;
-    5) agent king $i gone ;;
-    esac
-    case $((RANDOM % 27)) in
-    0) note king working ;;
-    1) note king done ;;
-    2) note king watching ;;
-    esac
-    sleep 0.0$((RANDOM % 9))
-    [ $((RANDOM % 6)) = 0 ] && sleep 0.6
+note other working
+settle
+js 'S.e._chooseCostume(S.m("other"), "iceKing"); 1' > /dev/null
+agent king a working "One"
+agent other x working "Else"
+agent other y working "More"
+settle
+js 'S.e._chooseCostume(S.m("other"), "iceKing"); 1' > /dev/null
+settle
+check "everyone in the way of his king" "left king a:held+ other other.x:held other.y:held" "$(who)"
+agent king a done "One"
+agent other x done "Else"
+settle
+check "what is left of them" "left king other other.y:held, branch a other.x" "$(js 'S.who.replace("other.x a", "a other.x")')"
+check "waits in two places, next to each other" "2 true" "$(js '(p => `${p.length} ${p[1].wants >= p[0].seats.width}`)([...S.e._shadows._places.values()].filter(p => p.ravens.length))')"
+js 'S.e._chooseCostume(S.m("other"), "shadowKing"); 1' > /dev/null
+settle
+check "and then in one" "left king other other.y:held+, branch a other.x / 1" "$(js 'S.who.replace("other.x a", "a other.x") + " / " + [...S.e._shadows._places.values()].filter(p => p.ravens.length).length')"
+
+echo "== his place in the title bar"
+cat > "$notes/../terminal.js" <<'WINDOW'
+import GLib from 'gi://GLib';
+import Gtk from 'gi://Gtk?version=4.0';
+GLib.set_prgname('org.gnome.Ptyxis');
+Gtk.init();
+const loop = new GLib.MainLoop(null, false);
+const window = new Gtk.Window({title: 'Claude', default_width: 760, default_height: 160});
+window.connect('close-request', () => loop.quit());
+window.present();
+loop.run();
+WINDOW
+set_ title-bar true
+set_ king-look "'boneKing'"
+fresh
+"$desk" app gjs -m "$notes/../terminal.js" > /dev/null 2>&1 &
+for _ in $(seq 1 50); do [ "$(js 'Boolean(global.display.focus_window)')" = true ] && break; sleep 0.1; done
+note king working UserPromptSubmit
+agent king a working "One"
+settle
+check "the king lives there, and not his helper" "king in boneKing / king" "$(js 'S.place')"
+agent king b working "Two"
+sleep 0.5
+set_ king-look "'iceKing'"
+sleep 0.3
+check "he puts on something else while one comes: another place at once" "king in iceKing, ice, called or on his way" \
+    "$(js 'S.place.split(" /")[0] + `, ${S.m("a").design.prop.slice(0, 3)}, ` + (S.m("b").man.state === "held" ? "held" : "called or on his way")')"
+settle
+cover
+agent king c working "Three"
+agent king a done "One"
+sleep 1
+check "a window covers it: nothing of the place is painted" 0 "$(js '[...S.e._titleBars.values()].forEach(b => { b.paints = 0; for (const area of [b._still, b._life]) area.connect("repaint", () => b.paints++); }); 1' > /dev/null; sleep 1.5; js '[...S.e._titleBars.values()][0].paints')"
+js 'global.display.focus_window.delete(0); 1' > /dev/null
+sleep 1
+settle
+check "and then it goes on, with room for each" "king in iceKing / king, true" "$(js '`${S.place}, ${S.roomy}`')"
+js 'global.display.focus_window.make_fullscreen(); 1' > /dev/null
+sleep 1
+check "the whole screen for the terminal: no title bar, no place" "king in iceKing, hidden / king" "$(js 'S.place')"
+js 'global.display.focus_window.unmake_fullscreen(); 1' > /dev/null
+sleep 1
+agent king d working "Four"
+sleep 0.4
+js 'S.old = [...S.e._titleBars.values()]; S.gone = 0; S.old.forEach(b => b.connect("destroy", () => S.gone++)); S.e.disable(); 1' > /dev/null
+sleep 0.5
+check "locked in the middle of it: the place is gone" "1 of 1" "$(js '`${S.gone} of ${S.old.length}`')"
+js 'S.e.enable(); 1' > /dev/null
+settle
+check "and there again afterwards" "king in iceKing / king" "$(js 'S.place')"
+js 'global.get_window_actors().forEach(a => a.meta_window.delete(0)); 1' > /dev/null
+sleep 1
+check "the window is closed: so is the place" 0 "$(js 'S.e._titleBars.size')"
+set_ title-bar false
+
+echo "== he puts on something else, whatever happens"
+fresh
+looks=(fireKing shadowKing iceKing boneKing moonKing ravenKing king shadowKing fallenKing moonKing)
+for i in 1 2 3 4 5; do agent king $i working "Job$i"; done
+for look in "${looks[@]}"; do
+    set_ king-look "'$look'"
+    sleep 0.7
 done
 settle
-want() { cat "$notes"/king.*.json 2>/dev/null | jq -r --arg s "$1" 'select(.status == $s) | .agent' | sort | xargs; }
-check "those at work" "$(want working)" "$(js 'S.e._home.filter(m => m.man).map(S.id).sort().join(" ")')"
-check "those that need you" "$(want waiting)" "$(js 'S.e._corner.filter(m => m.man).map(S.id).sort().join(" ")')"
-check "those that are finished" "$(want done)" "$(js 'S.e._flow.branch.map(r => r.id.replace("king.", "")).sort().join(" ")')"
-check "nobody else" true "$(js 'S.e._flow.men.length === [...S.e._mascots.values()].filter(m => m.man).length')"
-no_notes
+check "while they come: all are there" "left king 1 2 3 4 5" "$(js 'S.who.replace(/:held|[+]/g, "")')"
+for i in 1 2 3 4; do agent king $i done "Job$i"; done
+for look in "${looks[@]}"; do
+    set_ king-look "'$look'"
+    sleep 0.5
+done
+set_ king-look "'fireKing'"
 settle
-check "and in the end" nobody "$(who)"
+check "while they die, and wait" "left king 5:held, branch 1 2 3 4" "$(js 'S.who.replace(/branch.*/, "branch " + S.e._flow.branch.map(r => r.id.slice(5)).sort().join(" "))')"
+
+echo "== whatever comes, in any order"
+# As it is, and then with a king who puts on something else all the time.
+for looks in "" "shadowKing fireKing iceKing boneKing ravenKing fallenKing king moonKing"; do
+    # shellcheck disable=SC2206
+    looks=($looks)
+    set_ king-look "'shadowKing'"
+    fresh
+    RANDOM=7
+    for _ in $(seq 1 90); do
+        i=$((RANDOM % 7))
+        case $((RANDOM % 6)) in
+        0 | 1) agent king $i working "Job$i" ;;
+        2 | 3) agent king $i done "Job$i" ;;
+        4) agent king $i waiting "Job$i" ;;
+        5) agent king $i gone ;;
+        esac
+        case $((RANDOM % 27)) in
+        0) note king working ;;
+        1) note king done ;;
+        2) note king watching ;;
+        esac
+        [ ${#looks[@]} -gt 0 ] && [ $((RANDOM % 5)) = 0 ] && set_ king-look "'${looks[$((RANDOM % ${#looks[@]}))]}'"
+        sleep 0.0$((RANDOM % 9))
+        [ $((RANDOM % 6)) = 0 ] && sleep 0.6
+    done
+    [ ${#looks[@]} -gt 0 ] && set_ king-look "'ravenKing'"
+    settle
+    want() { cat "$notes"/king.*.json 2>/dev/null | jq -r --arg s "$1" 'select(.status == $s) | .agent' | sort | xargs; }
+    check "those at work" "$(want working)" "$(js 'S.e._home.filter(m => m.man).map(S.id).sort().join(" ")')"
+    check "those that need you" "$(want waiting)" "$(js 'S.e._corner.filter(m => m.man).map(S.id).sort().join(" ")')"
+    check "those that are finished" "$(want done)" "$(js 'S.e._flow.branch.map(r => r.id.replace("king.", "")).sort().join(" ")')"
+    check "nobody else" true "$(js 'S.e._flow.men.length === [...S.e._mascots.values()].filter(m => m.man).length')"
+    no_notes
+    settle
+    check "and in the end" "nobody 0" "$(js 'S.who + " " + S.e._flow.ravens.size')"
+done
 
 # (Not those of other programs in the hidden desktop.)
 check "no errors" "" "$("$desk" log | grep -v '^(process:')"
